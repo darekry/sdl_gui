@@ -88,6 +88,50 @@ public:
     bool m_escPressed = false;
 };
 
+// Screen with no widgets: used as the "current" screen when the switch itself
+// is triggered from a GUI callback (no elements to mark/cleanup mid-event).
+class EmptyScreen : public Screen {
+public:
+    explicit EmptyScreen(const std::string& name) : m_name(name) {}
+
+    std::string getName() const override { return m_name; }
+    void onEnter(GUIManager&) override {}
+    void onExit(GUIManager&) override {}
+    bool handleEvent(GUIManager&, const SDL_Event&) override { return false; }
+    void update(GUIManager&) override {}
+    void render(GUIManager&, SDL_Renderer*) override {}
+
+private:
+    std::string m_name;
+};
+
+// Mirrors the CivLin pattern: create<T>() first, setAnchor() afterwards.
+class CenteredPanelScreen : public Screen {
+public:
+    std::string getName() const override { return "centered"; }
+
+    void onEnter(GUIManager& manager) override {
+        m_panel = manager.create<Panel>(0, 0, 200, 100);
+        m_panel->setAnchor(Anchor::center());
+    }
+
+    void onExit(GUIManager&) override {
+        if (m_panel) {
+            m_panel->markForDeletion();
+        }
+        m_panel = nullptr;
+    }
+
+    bool handleEvent(GUIManager&, const SDL_Event&) override { return false; }
+    void update(GUIManager&) override {}
+    void render(GUIManager&, SDL_Renderer*) override {}
+
+    Panel* panel() const { return m_panel; }
+
+private:
+    Panel* m_panel = nullptr;
+};
+
 // === ScreenManager Tests ===
 
 TEST_CASE("ScreenManager Construction", "[screen_manager]") {
@@ -458,4 +502,29 @@ TEST_CASE("ScreenManager Getters", "[screen_manager][getters]") {
         screenManager.clearStack();
         REQUIRE(screenManager.getStackDepth() == 0);
     }
+}
+TEST_CASE("ScreenManager changeScreen from a GUI callback lays out the new screen",
+          "[screen_manager][layout][regression]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+    ScreenManager screenManager(manager);
+
+    screenManager.addScreen("menu", std::make_unique<EmptyScreen>("menu"));
+    auto centered = std::make_unique<CenteredPanelScreen>();
+    CenteredPanelScreen* centeredRaw = centered.get();
+    screenManager.addScreen("centered", std::move(centered));
+    REQUIRE(screenManager.changeScreen("menu"));
+
+    auto* button = manager.create<Button>(10, 10, 120, 40, "Next");
+    button->setOnClickCallback([&screenManager](GUIElement*) {
+        screenManager.changeScreen("centered");
+    });
+
+    manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 20, 20));
+    manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 20, 20));
+
+    REQUIRE(screenManager.getCurrentScreenName() == "centered");
+    REQUIRE(centeredRaw->panel() != nullptr);
+    REQUIRE(centeredRaw->panel()->getX() == 300);
+    REQUIRE(centeredRaw->panel()->getY() == 250);
 }

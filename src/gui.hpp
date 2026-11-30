@@ -375,6 +375,10 @@ protected:
     bool m_isMarkedForDeletion = false;
     OnRightClickCallback m_onRightClick;
     GUIElement* m_parent;
+    // True while the element is owned by GUIManager as a top-level (m_elements
+    // or the pending queue). setAnchor() uses it to re-place the element
+    // against the manager viewport instead of assuming a parent.
+    bool m_isTopLevel = false;
     mutable SDL_Point m_cachedAbsPos = {0, 0};
     mutable bool m_absPosValid = false;
     bool m_isDirty = true;

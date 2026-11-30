@@ -380,6 +380,7 @@ GUIElement* GUIElement::addChild(std::unique_ptr<GUIElement> child) {
     if (child && child->m_parent != this) {
         GUIElement* raw = child.get();
         m_manager.registerElement(raw);
+        raw->m_isTopLevel = false;
         raw->m_parent = this;
         raw->invalidateAbsPosCache();
         m_children.push_back(std::move(child));
@@ -1418,7 +1419,23 @@ GUIElement* GUIElement::findElementAt(int x, int y) {
 // === Layout pass implementation ===
 
 void GUIElement::setAnchor(const Anchor& anchor) {
+    if (m_anchor.h == anchor.h && m_anchor.v == anchor.v &&
+        m_anchor.left == anchor.left && m_anchor.top == anchor.top &&
+        m_anchor.right == anchor.right && m_anchor.bottom == anchor.bottom) {
+        return;
+    }
     m_anchor = anchor;
+    // Apply immediately. The common pattern is create<T>() (which runs the
+    // layout pass inside addElement) followed by setAnchor(), so without this
+    // the element would keep its constructor coordinates until the next
+    // resize. Top-levels are placed against the viewport; children defer to
+    // their parent's layout (which may be AnchorLayout, DockLayout, ...).
+    if (m_isTopLevel) {
+        const Viewport viewport = m_manager.getViewport();
+        updateLayout(viewport.width, viewport.height);
+    } else if (m_parent) {
+        m_parent->layoutChildren();
+    }
 }
 
 void GUIElement::setDock(Dock dock) {

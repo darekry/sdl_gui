@@ -66,6 +66,7 @@ GUIManager::~GUIManager() {
 GUIElement* GUIManager::addElement(std::unique_ptr<GUIElement> element) {
     if (element) {
         auto* raw_ptr = element.get();
+        raw_ptr->m_isTopLevel = true;
         registerElement(raw_ptr);
         if (m_eventDepth > 0) {
             // Created from an event callback: defer the append so the
@@ -89,11 +90,19 @@ GUIElement* GUIManager::addElement(std::unique_ptr<GUIElement> element) {
 
 void GUIManager::drainPendingElements() {
     if (m_pendingElements.empty()) return;
+    const size_t firstNew = m_elements.size();
     for (auto& element : m_pendingElements) {
         m_elements.push_back(std::move(element));
     }
     m_pendingElements.clear();
     m_overlayStack.markDirty();
+    // Elements created from a callback are queued before the caller can
+    // anchor/configure them, and handleResize() only walks m_elements. Apply
+    // the layout pass now that the event batch is over, so a screen created
+    // inside processEvent() never renders at its constructor coordinates.
+    for (size_t i = firstNew; i < m_elements.size(); ++i) {
+        m_elements[i]->updateLayout(m_windowWidth, m_windowHeight);
+    }
 }
 
 std::unique_ptr<GUIElement> GUIManager::detachElement(GUIElement* element) {
@@ -107,6 +116,7 @@ std::unique_ptr<GUIElement> GUIManager::detachElement(GUIElement* element) {
                 (*it)->m_isMarkedForDeletion = false;
                 if (m_pendingDeletionCount > 0) --m_pendingDeletionCount;
             }
+            (*it)->m_isTopLevel = false;
             auto detached = std::move(*it);
             m_elements.erase(it);
             m_overlayStack.markDirty();

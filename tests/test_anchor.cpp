@@ -5,6 +5,7 @@
 #include "../src/layout.hpp"
 #include "../src/gui_manager.hpp"
 #include "../src/panel.hpp"
+#include "../src/button.hpp"
 #include "../src/composite/dialog_box.hpp"
 
 // TestHelper daje managera z Viewport 800x600 wstrzykiwanym w konstruktorze —
@@ -264,6 +265,71 @@ TEST_CASE("Anchor - applied immediately on add, without resize", "[anchor][layou
         REQUIRE(buttonRaw->getX() == 520 - 12 - 76);
         REQUIRE(buttonRaw->getY() == 380 - 34 - 28);
     }
+}
+
+TEST_CASE("Anchor - applied when set after creation", "[anchor][layout][regression]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+
+    SECTION("top-level anchored after create<T>() is placed without resize") {
+        // The create<T>() → setAnchor() pattern runs addElement's layout pass
+        // before the anchor exists; setAnchor must re-place immediately.
+        Panel* panel = manager.create<Panel>(0, 0, 100, 50);
+        panel->setAnchor(Anchor::center());
+
+        REQUIRE(panel->getX() == 350);
+        REQUIRE(panel->getY() == 275);
+        REQUIRE(panel->getWidth() == 100);
+        REQUIRE(panel->getHeight() == 50);
+    }
+
+    SECTION("top-level anchored after addElement is placed without resize") {
+        auto panel = std::make_unique<Panel>(manager, 0, 0, 200, 100);
+        Panel* raw = panel.get();
+        manager.addElement(std::move(panel));
+
+        raw->setAnchor(Anchor::topLeft(12));
+        REQUIRE(raw->getX() == 12);
+        REQUIRE(raw->getY() == 12);
+    }
+
+    SECTION("child anchored after addChild is placed by the parent layout") {
+        Panel* parent = manager.create<Panel>(0, 0, 400, 300);
+        Panel* child = manager.create<Panel>(static_cast<GUIElement*>(parent), 0, 0, 50, 30);
+
+        child->setAnchor(Anchor::bottomRight(10));
+        REQUIRE(child->getX() == 400 - 10 - 50);
+        REQUIRE(child->getY() == 300 - 10 - 30);
+    }
+
+    SECTION("anchored after create keeps no-anchor positions untouched") {
+        Panel* panel = manager.create<Panel>(42, 17, 100, 50);
+        panel->setAnchor(Anchor::none());
+
+        REQUIRE(panel->getX() == 42);
+        REQUIRE(panel->getY() == 17);
+    }
+}
+
+TEST_CASE("Anchor - widget created from a GUI callback is laid out", "[anchor][layout][event]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+
+    Panel* created = nullptr;
+    auto* button = manager.create<Button>(10, 10, 120, 40, "Open");
+    button->setOnClickCallback([&](GUIElement*) {
+        created = manager.create<Panel>(0, 0, 200, 100);
+        created->setAnchor(Anchor::center());
+    });
+
+    manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 20, 20));
+    manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 20, 20));
+
+    REQUIRE(created != nullptr);
+    // Queued as a pending element inside processEvent(), then drained and
+    // laid out before processEvent() returns.
+    REQUIRE(created->getX() == 300);
+    REQUIRE(created->getY() == 250);
 }
 
 TEST_CASE("Layout - regressions", "[anchor][layout][regression]") {
