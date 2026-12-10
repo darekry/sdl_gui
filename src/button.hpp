@@ -30,5 +30,6 @@ protected:
 private:
     OnClickCallback m_onClick;
     OnMouseOverCallback m_onMouseOver;
+    bool m_pressedByMouse = false;
     class Label* m_label = nullptr;
 };

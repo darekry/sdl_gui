@@ -22,5 +22,6 @@ public:
     bool canShareRenderCache() const override { return false; }
 private:
     bool m_isChecked;
+    bool m_pressedByMouse = false;
     OnChangeCallback m_onChange;
 };

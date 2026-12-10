@@ -168,6 +168,16 @@ void TextEditable::showContextMenu(float x, float y) {
     mgr.showContextMenu(items, x, y);
 }
 
+bool TextEditable::requestContextMenu(int x, int y) {
+    // Locked fields are read-only: no editing menu (same guard as clipboard
+    // and keyboard input).
+    if (!m_contextMenuEnabled || m_locked) {
+        return false;
+    }
+    showContextMenu(static_cast<float>(x), static_cast<float>(y));
+    return true;
+}
+
 void TextEditable::onFocusGained() {
     GUIElement::onFocusGained();
     SDL_StartTextInput(SDL_GetRenderWindow(m_manager.getRenderer()));

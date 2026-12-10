@@ -142,7 +142,7 @@ void ScrollArea::updateSliderRanges() {
     }
 }
 
-bool ScrollArea::handleEvent(const SDL_Event& e) {
+bool ScrollArea::handleSelf(const SDL_Event& e) {
     if (!m_visible || !m_enabled) return false;
 
     if (e.type == SDL_EVENT_MOUSE_WHEEL) {
@@ -166,5 +166,5 @@ bool ScrollArea::handleEvent(const SDL_Event& e) {
         }
     }
 
-    return Panel::handleEvent(e);
+    return Panel::handleSelf(e);
 }

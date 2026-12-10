@@ -6,6 +6,7 @@ public:
     Panel(GUIManager& manager, int x, int y, int width, int height);
     Panel(GUIManager& manager, SDL_Rect rect);
     bool handleSelf(const SDL_Event& event) override;
+    bool onDragMove(int x, int y) override;
     void setDraggable(bool draggable);
 
     ComponentType getComponentTypeId() const override;

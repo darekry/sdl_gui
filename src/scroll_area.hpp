@@ -21,7 +21,7 @@ public:
     [[nodiscard]] int getScrollOffsetY() const { return m_scrollY; }
     void setScrollOffset(int x, int y);
 
-    bool handleEvent(const SDL_Event& e) override;
+    bool handleSelf(const SDL_Event& e) override;
     ComponentType getComponentTypeId() const override { return ComponentType::ScrollArea; }
 
 protected:

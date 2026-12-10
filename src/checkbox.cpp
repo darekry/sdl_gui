@@ -29,29 +29,25 @@ bool Checkbox::handleSelf(const SDL_Event& e) {
         return false;
     }
 
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && contains(e.button.x, e.button.y)) {
-        setState(ElementState::Pressed);
+    // Base owns hover/press state (event position) and a Checkbox never takes
+    // keyboard focus on press — focus policy is requestFocus-only.
+    GUIElement::handleSelf(e);
+
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT &&
+        contains(e.button.x, e.button.y)) {
+        m_pressedByMouse = true;
         captureMouse();
-        m_manager.requestFocus(this);
         return true;
     }
 
     if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
-        if (m_state == ElementState::Pressed) {
+        if (m_pressedByMouse) {
+            m_pressedByMouse = false;
             releaseMouse();
-            setState(ElementState::Hover);
             if (contains(e.button.x, e.button.y)) {
                 setChecked(!m_isChecked);
             }
             return true;
-        }
-    }
-
-    if (e.type == SDL_EVENT_MOUSE_MOTION) {
-        if (m_state != ElementState::Pressed) {
-            bool inside = contains(e.motion.x, e.motion.y);
-            setState(inside ? ElementState::Hover : ElementState::Normal);
-            processHoverTooltip(inside);
         }
     }
 
@@ -69,12 +65,11 @@ bool Checkbox::handleSelf(const SDL_Event& e) {
         }
     }
 
-    processButtonEvent(e);
-    
     return false;
 }
 
 void Checkbox::onMouseCaptureLost() {
+    m_pressedByMouse = false;
     if (m_state == ElementState::Pressed) {
         setState(ElementState::Normal);
     }

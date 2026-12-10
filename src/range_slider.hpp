@@ -24,7 +24,8 @@ public:
     void setWheelStep(int step) { m_wheelStep = step > 0 ? step : 1; }
     int getWheelStep() const { return m_wheelStep; }
 
-    bool handleEvent(const SDL_Event& e) override;
+    bool handleSelf(const SDL_Event& e) override;
+    bool onDragMove(int x, int y) override;
     void onMouseCaptureLost() override;
     ComponentType getComponentTypeId() const override;
 

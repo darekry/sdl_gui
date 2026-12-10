@@ -166,29 +166,14 @@ void Cursor::setOnStateChanged(std::function<void(CursorState)> callback) {
 }
 
 void Cursor::updatePosition(const SDL_Event& event) {
-    if (event.type == SDL_EVENT_MOUSE_MOTION) {
-        m_mouseX = static_cast<int>(event.motion.x);
-        m_mouseY = static_cast<int>(event.motion.y);
-        m_hasMousePos = true;
-    } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-        m_mouseX = static_cast<int>(event.button.x);
-        m_mouseY = static_cast<int>(event.button.y);
-        m_hasMousePos = true;
-    }
+    // The service lives in GUIManager (fed centrally by EventDispatcher).
+    // This direct entry point exists for standalone cursor use; it writes to
+    // the same single source of truth — no separate m_mouseX/Y state.
+    m_manager.updateMousePosition(event);
 }
 
 void Cursor::getPosition(int& mouseX, int& mouseY) const {
-    if (m_hasMousePos) {
-        mouseX = m_mouseX;
-        mouseY = m_mouseY;
-        return;
-    }
-    // Cold start (no mouse event seen yet): single documented fallback to the
-    // system pointer state. After the first event the service owns the truth.
-    float fx = 0.0f, fy = 0.0f;
-    SDL_GetMouseState(&fx, &fy);
-    mouseX = static_cast<int>(fx);
-    mouseY = static_cast<int>(fy);
+    m_manager.getMousePosition(mouseX, mouseY);
 }
 
 ComponentType Cursor::getComponentTypeId() const {

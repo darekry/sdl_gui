@@ -261,6 +261,22 @@ GUIElement::~GUIElement() {
     }
 }
 
+void GUIElement::setEnabled(bool enabled) {
+    if (m_enabled == enabled) return;
+    m_enabled = enabled;
+    if (!enabled && hasMouseCapture()) {
+        releaseMouse();
+    }
+}
+
+void GUIElement::setVisible(bool visible) {
+    if (m_visible == visible) return;
+    m_visible = visible;
+    if (!visible && hasMouseCapture()) {
+        releaseMouse();
+    }
+}
+
 void GUIElement::setPosition(int x, int y) {
     if (m_x == x && m_y == y) {
         return;
@@ -516,13 +532,16 @@ bool GUIElement::handleEvent(const SDL_Event& e) {
         return true;
     }
 
-    if (propagateToChildren(e)) {
-        return true;
-    }
-
+    // A disabled container disables its subtree for input: do not propagate
+    // to (still individually enabled) children. This keeps "disabled Slider
+    // ignores its +/- buttons" working without per-widget guards.
     if (!m_enabled) {
         setState(ElementState::Disabled);
         return false;
+    }
+
+    if (propagateToChildren(e)) {
+        return true;
     }
 
     if (handleSelf(e)) {
@@ -554,15 +573,39 @@ bool GUIElement::handleSelf(const SDL_Event& e) {
 }
 
 void GUIElement::updateHoverState(const SDL_Event& e) {
-    if (e.type == SDL_EVENT_MOUSE_MOTION) {
-        processHoverTooltip(contains(e.motion.x, e.motion.y));
+    // One contains() from the event position for every mouse event (motion
+    // and buttons), never from the stale m_isHovered flag. Non-mouse events
+    // keep the last known hover (wheel/drag paths that intentionally use it).
+    int x = 0;
+    int y = 0;
+    switch (e.type) {
+        case SDL_EVENT_MOUSE_MOTION:
+            x = static_cast<int>(e.motion.x);
+            y = static_cast<int>(e.motion.y);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            x = static_cast<int>(e.button.x);
+            y = static_cast<int>(e.button.y);
+            break;
+        default:
+            return;
     }
+    processHoverTooltip(contains(x, y));
+}
+
+bool GUIElement::requestContextMenu(int x, int y) {
+    if (!m_onRightClick) {
+        return false;
+    }
+    m_onRightClick(this, static_cast<float>(x), static_cast<float>(y));
+    return true;
 }
 
 bool GUIElement::processRightClick(const SDL_Event& e) {
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_RIGHT && contains(e.button.x, e.button.y) && m_onRightClick) {
-        m_onRightClick(this, e.button.x, e.button.y);
-        return true;
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_RIGHT &&
+        contains(e.button.x, e.button.y)) {
+        return requestContextMenu(static_cast<int>(e.button.x), static_cast<int>(e.button.y));
     }
     return false;
 }
@@ -998,6 +1041,9 @@ void GUIElement::markForDeletion() {
         return; // idempotent: count each element once
     }
     m_isMarkedForDeletion = true;
+    if (hasMouseCapture()) {
+        releaseMouse();
+    }
     m_manager.notifyDeletionPending();
 }
 
@@ -1409,6 +1455,10 @@ bool GUIElement::hasKeyboardFocus() const {
 
 void GUIElement::captureMouse() {
     m_manager.captureMouse(this);
+}
+
+void GUIElement::captureMouse(bool moveOutside, bool autoReleaseOnUp) {
+    m_manager.captureMouse(this, moveOutside, autoReleaseOnUp);
 }
 
 void GUIElement::releaseMouse() {

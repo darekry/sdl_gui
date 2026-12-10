@@ -26,8 +26,10 @@ ComboBox::~ComboBox() {
     }
 }
 
-bool ComboBox::handleEvent(const SDL_Event& event) {
+bool ComboBox::handleSelf(const SDL_Event& event) {
     if (!m_enabled || !m_visible) return false;
+
+    GUIElement::handleSelf(event);
 
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         if (contains(event.button.x, event.button.y)) {
@@ -46,8 +48,8 @@ bool ComboBox::handleEvent(const SDL_Event& event) {
             return true;
         }
     }
-    
-    return GUIElement::handleEvent(event);
+
+    return false;
 }
 
 void ComboBox::draw(SDL_Renderer* renderer) {

@@ -11,6 +11,8 @@
 #include "cursor.hpp"
 #include "element_handle.hpp"
 #include "overlay_stack.hpp"
+#include "event_dispatcher.hpp"
+#include "focus_manager.hpp"
 #include <SDL3/SDL_gpu.h>
 
 #include "std.hpp"
@@ -138,8 +140,16 @@ public:
     GUIElement* findElementAt(int x, int y);
 
     void captureMouse(GUIElement* element);
+    // PointerCapture options: moveOutside keeps onDragMove() beyond bounds;
+    // autoReleaseOnUp ends the gesture on the left-button release.
+    void captureMouse(GUIElement* element, bool moveOutside, bool autoReleaseOnUp = true);
     void releaseMouse();
     [[nodiscard]] GUIElement* getMouseCapture() const;
+    // MousePositionService: one source of truth for the cursor and the
+    // keyboard context-menu gesture. Fed by every mouse event in
+    // processEvent(); Cursor::getPosition() reads it (no SDL_GetMouseState).
+    void updateMousePosition(const SDL_Event& event);
+    void getMousePosition(int& x, int& y) const;
     // Mechanical setter: assigns focus unconditionally (clears with nullptr).
     void setKeyboardFocus(GUIElement* element);
     /**
@@ -154,6 +164,12 @@ public:
     // with raw pointers that may dangle.
     [[nodiscard]] bool isFocusInside(const GUIElement* element) const;
     void focusNextElement(bool forward);
+
+    // FocusScope: saves the current focus so overlays (context menu/popups)
+    // can restore it on close. popFocusScope(false) drops the saved handle
+    // without restoring (focus moved elsewhere meanwhile).
+    void pushFocusScope();
+    void popFocusScope(bool restore = true);
 
     void setCursor(std::unique_ptr<Cursor> new_cursor);
     [[nodiscard]] Cursor* getCursor() const { return cursor.get(); }
@@ -191,6 +207,7 @@ private:
     // marked subtree, or detached after being marked, may leave the counter
     // over-counted until the next real cleanup — cleanup() resets it to 0.
     friend class GUIElement;
+    friend class EventDispatcher;
     void notifyDeletionPending() { ++m_pendingDeletionCount; }
 
     // One slot per registered element. Generation bumps on unregister;
@@ -249,11 +266,15 @@ private:
     Label* m_tooltipLabel = nullptr;
     GUIElement* tooltipElement = nullptr;  // non-owning view of m_tooltipPanel
 
-    // Focus/capture as handles: they self-null when the target is destroyed,
-    // so cleanup() never touches dangling pointers and needs no
-    // hasAncestorMarkedForDeletion walk.
-    ElementHandle m_mouseCaptureHandle;
-    ElementHandle m_keyboardFocusHandle;
+    // Point 1 core: central dispatcher (hit-test / capture / context gesture)
+    // and the focus policy manager (handles + FocusScope). Both are declared
+    // before the elements so they outlive them during teardown.
+    EventDispatcher m_dispatcher;
+    FocusManager m_focusManager;
+
+    // MousePositionService storage (see updateMousePosition).
+    int m_mouseX = 0;
+    int m_mouseY = 0;
 
     SDL_Renderer* m_renderer;
     FontManager m_fontManager;

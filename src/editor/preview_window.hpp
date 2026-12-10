@@ -78,7 +78,8 @@ public:
     void setShowGrid(bool show) { m_showGrid = show; markDirty(); }
     [[nodiscard]] bool isShowGrid() const { return m_showGrid; }
 
-    bool handleEvent(const SDL_Event& e) override;
+    bool handleSelf(const SDL_Event& e) override;
+    bool onDragMove(int x, int y) override;
     void onMouseCaptureLost() override;
     ComponentType getComponentTypeId() const override;
 

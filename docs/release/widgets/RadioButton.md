@@ -109,3 +109,4 @@ int main(int, char**) {
 - Do wyboru jeden-z-wielu użyj `RadioGroup` — on zarządza wykluczaniem i daje callback z indeksem opcji.
 - `setSelected()` wywołuje callback — nie wołaj go z wnętrza tego samego callbacka bez zabezpieczenia przed rekurencją.
 - Wymiary `w`/`h` powinny być kwadratowe (np. 20×20) dla poprawnego wyglądu kółka.
+- Klik jest jawnym gestem LMB (down+up na przycisku) z `PointerCapture`; wybór nie jest wnioskowany z przejścia stanu Pressed→Hover, a puszczenie poza widgetem nie zaznacza.

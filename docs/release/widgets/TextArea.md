@@ -150,7 +150,8 @@ int main(int, char**) {
   "Enter wciśnięty" nie ma; nowa linia jest tylko zmianą treści.
 - **Selekcja/schowek/blokada/menu RMB są dziedziczone z `TextEditable`** —
   te same metody i semantyka (indeksy w znakach UTF-8) co w `TextInput`.
-  `setSelection` liczy indeksy w znakach UTF-8, nie bajtach.
+  `setSelection` liczy indeksy w znakach UTF-8, nie bajtach. Menu otwiera też
+  klawisz Menu/Shift+F10, wybierany hit-testem pod kursorem.
 - **Zawijanie obejmuje wszystkie paragrafy** (każdy fragment między `\n`
   zawijany osobno), wielokrotne spacje wewnątrz wiersza są zachowane, a zbyt
   długie słowa są twardo łamane po znakach. `\r\n` traktowane jak pojedynczy

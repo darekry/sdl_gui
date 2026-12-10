@@ -809,7 +809,7 @@ TEST_CASE("GUIManager requestFocus policy (1b)", "[gui_manager][focus]") {
         REQUIRE(manager.getKeyboardFocus() == nullptr);
     }
 
-    SECTION("click on button moves focus to the button") {
+    SECTION("click on button does not steal focus from a text field") {
         auto input = std::make_unique<TextInput>(manager, 10, 10, 200, 30);
         TextInput* iraw = input.get();
         manager.addElement(std::move(input));
@@ -823,7 +823,8 @@ TEST_CASE("GUIManager requestFocus policy (1b)", "[gui_manager][focus]") {
 
         manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 20, 110));
         manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 20, 110));
-        REQUIRE(manager.getKeyboardFocus() == braw);
+        // Point 1: focus is policy-driven; Button no longer steals it on press.
+        REQUIRE(manager.getKeyboardFocus() == iraw);
     }
 }
 

@@ -308,7 +308,64 @@ sdlgui_destroy(ctx);
 Kompilacja: `gcc -std=c11 -pedantic-errors -I dist -c app.c`, linkowanie
 kompilatorem C++ z `-lsdl_gui` (patrz [getting_started.md](getting_started.md)).
 
-## 9. Typowe pułapki
+## 9. Zdarzenia, hover i fokus (Dispatcher)
+
+Punkt 1 refaktoru wprowadził centralny `EventDispatcher` + `FocusManager` +
+`PointerCapture`. Widgety nie parsują już `SDL_EVENT_*` we własnym
+`handleEvent()`; bazowy Template Method robi to raz:
+
+```text
+handleEvent(e)
+  → dispatchEventHook(e)        // hooki C API
+  → (disabled? state=Disabled, return false)
+  → propagateToChildren(e)      // dzieci mają pierwszeństwo
+  → handleSelf(e)               // semantyka widgetu
+  → processRightClick(e)        // RMB → requestContextMenu()
+```
+
+- **Jeden hit-test**: `EventDispatcher::hitTest(x, y)` (jeden `contains()`)
+  wybiera cel polityki fokusu i gestu menu kontekstowego.
+- **Hover/tooltip** liczy baza z pozycji eventu (`contains()` dla motion
+  i BUTTON_DOWN/UP), nie z zanieczyszczonego `m_isHovered`. `m_isHovered`
+  zostaje tylko dla zdarzeń nie-myszkowych (np. kółko nad widgetem).
+- **Fokus** wyłącznie przez `manager.requestFocus(el)` (albo `setKeyboardFocus`
+  jako mechaniczny prymityw do czyszczenia). `Button`/`Checkbox` **nie
+  kradną** fokusu na BUTTON_DOWN — kliknięcie nie zmienia aktywnego pola
+  tekstowego. `FocusScope` (`manager.pushFocusScope()` /
+  `popFocusScope(restore)`) przywraca fokus po zamknięciu overlaya
+  (menu kontekstowe; menu bar ma równoważny, własny mechanizm).
+- **PointerCapture**: `captureMouse(moveOutside=true)` + zdarzenia trafiają
+  bezpośrednio do właściciela. `onDragMove(x, y)` jest wołane dla każdego
+  ruchu (także poza bounds, gdy `moveOutside`), więc drag nie gubi się po
+  wyjściu poza widget. `setVisible(false)`/`setEnabled(false)`/
+  `markForDeletion()` zwalniają capture natychmiast, dokładnie raz.
+- **Menu kontekstowe**: jeden semantyczny gest `contextMenu(x, y)` dla
+  RMB-down oraz klawisza Menu (`SDLK_APPLICATION`) i Shift+F10. Cel jest
+  wybierany hit-testem pod kursorem (nie fokusem). `setOnRightClickCallback`
+  pozostaje API; pola tekstowe i siatki nadpisują `requestContextMenu()`
+  własnym menu.
+
+### Migracja widgetu
+
+```cpp
+// Before: widget nadpisywał handleEvent() i sam robił DFS/parsował eventy.
+// After:
+bool MyWidget::handleSelf(const SDL_Event& e) override {
+    GUIElement::handleSelf(e);                  // hover + press state
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && contains(e.button.x, e.button.y)) {
+        captureMouse(true);                     // PointerCapture
+        return true;
+    }
+    return false;
+}
+
+bool MyWidget::onDragMove(int x, int y) override {  // także poza bounds
+    updateFromMouse(x, y);
+    return true;
+}
+```
+
+## 10. Typowe pułapki
 
 | Problem | Przyczyna i rozwiązanie |
 |---------|--------------------------|
@@ -322,3 +379,5 @@ kompilatorem C++ z `-lsdl_gui` (patrz [getting_started.md](getting_started.md)).
 | Element nie reaguje na zdarzenia | `setVisible(false)` lub `setEnabled(false)` — sprawdź oba |
 | Anchor nie działa przy resize | Brak `handleResize` na zdarzeniu `SDL_EVENT_WINDOW_RESIZED` (viewport startowy daje konstruktor — kotwice działają od razu) |
 | Dialog nie łapie fokusu | Dialogi są overlayami — elementy spoza aktywnego overlayu nie dostają fokusu Tab; nie twórz dialogów w środku innego overlayu |
+| Widget nie dostaje ruchu poza bounds | Użyj `captureMouse(true)` i przenieś semantykę dragu do `onDragMove()`; nie parsuj motion w `handleSelf()` |
+| Fokus przeskakuje po kliknięciu Buttona | Oczekiwane od punktu 1: klik nie jest focus-stealem; fokus ustawiaj przez `requestFocus`/Tab |

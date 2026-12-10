@@ -29,7 +29,7 @@ public:
     void setOnRowActivate(RowCallback callback);
 
     [[nodiscard]] ComponentType getComponentTypeId() const override;
-    bool handleEvent(const SDL_Event& e) override;
+    bool handleSelf(const SDL_Event& e) override;
 
 private:
     RowCallback m_onRowClick;

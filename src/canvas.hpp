@@ -10,7 +10,8 @@ public:
     void clear();
     void setPenColor(SDL_Color color);
 
-    bool handleEvent(const SDL_Event& e) override;
+    bool handleSelf(const SDL_Event& e) override;
+    bool onDragMove(int x, int y) override;
     void onMouseCaptureLost() override;
     ComponentType getComponentTypeId() const override;
 

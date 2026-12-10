@@ -215,4 +215,5 @@ int main(int, char**) {
 - Kółko myszy przewija pionowo (gdy aktywny pionowy pasek); paski są wewnętrznymi `Slider`ami sterowanymi przez widget — nie dodawaj własnych.
 - Zakończenie edycji zamyka wbudowany `TextInput` i woła `setOnCellEdit` — nowa wartość NIE jest wpisywana do siatki automatycznie, musisz zrobić to w callbacku (jak wyżej).
 - `clear()` usuwa dane, ale nie zmienia rozmiarów siatki; do zmniejszenia użyj `setRowCount`/`setColumnCount`.
+- RMB lub klawisz Menu/Shift+F10 (hit-test pod kursorem) otwiera własne menu siatki z akcją Copy; `ListView` dziedziczy to menu.
 - StringGrid jest bazą dla `ListView` — zob. dokumentacja ListView.

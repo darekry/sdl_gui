@@ -215,12 +215,9 @@ void TextInput::renderOverlay(SDL_Renderer* renderer) {
     SDL_SetRenderClipRect(renderer, nullptr);
 }
 
-bool TextInput::handleEvent(const SDL_Event& e) {
+bool TextInput::handleSelf(const SDL_Event& e) {
     if (m_locked || !m_enabled || !m_visible) {
         return false;
-    }
-    if (dispatchEventHook(e)) {
-        return true;
     }
 
     // Key hook (dlg_city_name_edit_proc parity): fires before the default
@@ -229,14 +226,13 @@ bool TextInput::handleEvent(const SDL_Event& e) {
         return true;
     }
 
-    // Mouse button down - start drag
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && contains(e.button.x, e.button.y)) {
-        // Right button: default text editing context menu instead of starting a drag
-        if (e.button.button == SDL_BUTTON_RIGHT) {
-            showContextMenu(e.button.x, e.button.y);
-            return true;
-        }
+    // Base owns hover/press state from the event position. TextInput itself
+    // takes focus via the focus policy entry point (requestFocus).
+    GUIElement::handleSelf(e);
 
+    // LMB down - focus + start selection drag.
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT &&
+        contains(e.button.x, e.button.y)) {
         m_manager.requestFocus(this);
 
         const auto& style = getComposedStyle(m_state);
@@ -253,9 +249,10 @@ bool TextInput::handleEvent(const SDL_Event& e) {
             m_dragStartPos = click_pos;
             m_cursorPos = click_pos;
             clearSelection();
-            // Selecting with the mouse continues outside the field.
-            captureMouse();
-            
+            // Selecting with the mouse continues outside the field via
+            // PointerCapture + onDragMove().
+            captureMouse(true);
+
             updateTextOffset();
             resetCursorBlink();
             markDirty();
@@ -263,28 +260,7 @@ bool TextInput::handleEvent(const SDL_Event& e) {
         return true;
     }
 
-    // Mouse motion - extend selection
-    if (e.type == SDL_EVENT_MOUSE_MOTION && m_isDragging && hasKeyboardFocus()) {
-        const auto& style = getComposedStyle(m_state);
-        auto font = m_manager.getFontManager().loadFont(
-            style.fontName.value_or(constants::kDefaultFontPath),
-            style.fontSize.value_or(16));
-        if (font) {
-            auto abs_pos = getAbsolutePosition();
-            int mouse_x = static_cast<int>(e.motion.x) - abs_pos.x - 5;
-
-            size_t mouse_pos = charIndexAtX(m_text, font.get(), mouse_x);
-
-            m_cursorPos = mouse_pos;
-            setSelection(m_dragStartPos, mouse_pos);
-            updateTextOffset();
-            resetCursorBlink();
-            markDirty();
-        }
-        return true;
-    }
-
-    // Mouse button up - end drag
+    // LMB up - end drag selection.
     if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && m_isDragging) {
         m_isDragging = false;
         releaseMouse();
@@ -296,7 +272,7 @@ bool TextInput::handleEvent(const SDL_Event& e) {
     }
 
     bool eventHandled = false;
-    
+
     if (e.type == SDL_EVENT_TEXT_INPUT) {
         handleTextInputWithSelection(e.text.text);
         eventHandled = true;
@@ -321,10 +297,10 @@ bool TextInput::handleEvent(const SDL_Event& e) {
                     break;
             }
         }
-        
+
         if (!eventHandled) {
             bool shiftPressed = (e.key.mod & SDL_KMOD_SHIFT);
-            
+
             if (e.key.key == SDLK_BACKSPACE) {
                 eventHandled = handleBackspaceWithSelection();
             } else if (e.key.key == SDLK_DELETE) {
@@ -396,10 +372,30 @@ bool TextInput::handleEvent(const SDL_Event& e) {
         resetCursorBlink();
     }
 
-    if (e.type == SDL_EVENT_MOUSE_MOTION && m_enabled && m_visible) {
-        processHoverTooltip(contains(e.motion.x, e.motion.y));
-    }
-    processButtonEvent(e);
-    
     return eventHandled;
+}
+
+bool TextInput::onDragMove(int x, int y) {
+    if (!m_isDragging || !hasKeyboardFocus()) {
+        return false;
+    }
+
+    const auto& style = getComposedStyle(m_state);
+    auto font = m_manager.getFontManager().loadFont(
+        style.fontName.value_or(constants::kDefaultFontPath),
+        style.fontSize.value_or(16));
+    if (!font) {
+        return false;
+    }
+
+    auto abs_pos = getAbsolutePosition();
+    int mouse_x = x - abs_pos.x - 5;
+    size_t mouse_pos = charIndexAtX(m_text, font.get(), mouse_x);
+
+    m_cursorPos = mouse_pos;
+    setSelection(m_dragStartPos, mouse_pos);
+    updateTextOffset();
+    resetCursorBlink();
+    markDirty();
+    return true;
 }

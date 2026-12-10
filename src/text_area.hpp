@@ -29,7 +29,8 @@ public:
     void setLocked(bool locked) override;
     bool isLocked() const override;
 
-    bool handleEvent(const SDL_Event& e) override;
+    bool handleSelf(const SDL_Event& e) override;
+    bool onDragMove(int x, int y) override;
     void onMouseCaptureLost() override;
     void renderOverlay(SDL_Renderer* renderer) override;
     [[nodiscard]] ComponentType getComponentTypeId() const override;

@@ -2,6 +2,7 @@
 #include "gui_manager.hpp"
 #include <SDL3_ttf/SDL_ttf.h>
 #include "constants.hpp"
+#include "context_menu.hpp"
 
 #include "std.hpp"
 
@@ -487,25 +488,6 @@ bool StringGrid::handleMouseButtonDown(const SDL_Event& e) {
     return true;
 }
 
-bool StringGrid::handleMouseMotion(const SDL_Event& e) {
-    if (!m_isSelecting) {
-        return false;
-    }
-    
-    auto absPos = getAbsolutePosition();
-    int localX = static_cast<int>(e.motion.x) - absPos.x;
-    int localY = static_cast<int>(e.motion.y) - absPos.y;
-    
-    CellCoord cell = getCellAtPosition(localX, localY);
-    if (cell.isValid() && m_selectedCell) {
-        m_selectionEnd = cell;
-        if (m_onSelectionChange) {
-            m_onSelectionChange(this, {m_selectionStart.value(), m_selectionEnd.value()});
-        }
-    }
-    return true;
-}
-
 bool StringGrid::handleMouseWheel(const SDL_Event& e) {
     int scrollAmount = static_cast<int>(e.wheel.y * 20.0f);
     
@@ -675,23 +657,17 @@ void StringGrid::handleHeaderClick(int localX, int localY) {
 }
 
 // Event handling
-bool StringGrid::handleEvent(const SDL_Event& e) {
+bool StringGrid::handleSelf(const SDL_Event& e) {
     if (!m_enabled || !m_visible) {
         return false;
     }
 
-    if (dispatchEventHook(e)) {
-        return true;
-    }
+    // Base self pass (hover/press); children (scroll sliders) already ran in
+    // propagateToChildren(), so their events never reach this block.
+    Panel::handleSelf(e);
 
-    if (m_vSlider && m_vScrollEnabled && m_vSlider->handleEvent(e)) {
-        return true;
-    }
-    if (m_hSlider && m_hScrollEnabled && m_hSlider->handleEvent(e)) {
-        return true;
-    }
-    
-    // Pass to cell editor if active
+    // Cell editor is an overlay-owned TextInput, not a child: keep dispatching
+    // to it, and close it on a click outside its cell.
     if (m_isEditing && m_cellEditor) {
         if (m_cellEditor->handleEvent(e)) {
             return true;
@@ -706,8 +682,7 @@ bool StringGrid::handleEvent(const SDL_Event& e) {
             }
         }
     }
-    
-    // Handle mouse events
+
     switch (e.type) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (e.button.button == SDL_BUTTON_LEFT) {
@@ -718,15 +693,12 @@ bool StringGrid::handleEvent(const SDL_Event& e) {
             break;
         case SDL_EVENT_MOUSE_BUTTON_UP:
             if (e.button.button == SDL_BUTTON_LEFT) {
+                const bool wasSelecting = m_isSelecting;
                 m_isSelecting = false;
                 // The manager also auto-releases on LMB up; the helper only
-                // acts when this grid still owns the capture (no double notify).
+                // acts when this grid still owns the capture.
                 releaseMouse();
-            }
-            break;
-        case SDL_EVENT_MOUSE_MOTION:
-            if (handleMouseMotion(e)) {
-                return true;
+                if (wasSelecting) return true;
             }
             break;
         case SDL_EVENT_MOUSE_WHEEL:
@@ -739,9 +711,54 @@ bool StringGrid::handleEvent(const SDL_Event& e) {
                 return true;
             }
             break;
+        default:
+            break;
     }
-    
-    return Panel::handleEvent(e);
+
+    return false;
+}
+
+bool StringGrid::onDragMove(int x, int y) {
+    if (!m_isSelecting) {
+        return false;
+    }
+
+    auto absPos = getAbsolutePosition();
+    int localX = x - absPos.x;
+    int localY = y - absPos.y;
+
+    CellCoord cell = getCellAtPosition(localX, localY);
+    if (cell.isValid() && m_selectedCell) {
+        m_selectionEnd = cell;
+        if (m_onSelectionChange) {
+            m_onSelectionChange(this, {m_selectionStart.value(), m_selectionEnd.value()});
+        }
+    }
+    return true;
+}
+
+bool StringGrid::hasContextMenu() const {
+    return !m_data.empty() && !m_columnWidths.empty();
+}
+
+bool StringGrid::requestContextMenu(int x, int y) {
+    auto absPos = getAbsolutePosition();
+    CellCoord cell = getCellAtPosition(x - absPos.x, y - absPos.y);
+    if (cell.isValid()) {
+        setSelectedCell(cell.row, cell.col);
+    }
+    if (!m_selectedCell) {
+        return false;
+    }
+
+    StringGrid* self = this;
+    GUIManager& mgr = m_manager;
+    std::vector<ContextMenuItem> items;
+    items.emplace_back("Copy", [self, &mgr]() {
+        if (mgr.isElementAlive(self)) self->copySelectionToClipboard();
+    });
+    mgr.showContextMenu(items, static_cast<float>(x), static_cast<float>(y));
+    return true;
 }
 
 // Direct rendering

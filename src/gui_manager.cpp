@@ -23,7 +23,11 @@ static bool isDescendantOf(GUIElement* descendant, GUIElement* ancestor) {
 }
 
 GUIManager::GUIManager(SDL_Renderer* renderer, Viewport viewport)
-    : m_renderer(renderer), m_textureManager(renderer), m_theme(Theme::createDefaultTheme()) {
+    : m_dispatcher(*this),
+      m_focusManager(*this),
+      m_renderer(renderer),
+      m_textureManager(renderer),
+      m_theme(Theme::createDefaultTheme()) {
     if (!viewport.valid()) {
         throw std::invalid_argument("GUIManager requires a NonZero Viewport (width and height must be > 0)");
     }
@@ -112,95 +116,31 @@ std::unique_ptr<GUIElement> GUIManager::detachElement(GUIElement* element) {
 }
 
 bool GUIManager::processEvent(const SDL_Event& event) {
+    // Nested-event scope: drains elements created by callbacks after the
+    // outermost dispatch returns (point 1 delegates routing to the dispatcher).
     EventScope eventScope(*this);
-    // Mouse position service (point 1c): single feed for the cursor, first in
-    // the pipeline — covers propagation, capture and unconsumed paths alike.
-    if (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-        if (cursor) cursor->updatePosition(event);
-    }
+    return m_dispatcher.dispatch(event);
+}
 
-    // 1. Mouse events
-    if (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-        // Capture guard: a hidden/disabled owner must not keep receiving the
-        // drag. Release first (fires onMouseCaptureLost once) and fall through
-        // to normal routing. releaseMouse() is idempotent, so the auto-release
-        // on LMB up (below) can never double-fire the lost callback.
-        if (GUIElement* owner = getMouseCapture()) {
-            if (!owner->isVisible() || !owner->isEnabled()) {
-                releaseMouse();
-            }
-        }
-        if (GUIElement* capture = getMouseCapture()) {
-            // If an element captured the mouse, send events only to it.
-            // A destroyed capture target resolves to null, so this branch
-            // is simply skipped — no dangling call.
-            // NOTE (1c): cursor position is fed centrally at the top of
-            // processEvent, so no cursor forward is needed here.
-            bool consumed = capture->handleEvent(event);
-            // PointerCapture autoReleaseOnUp (point 1b): the capture ends with
-            // the left-button release even if the owner forgot releaseMouse().
-            // The owner's own release (if any) ran first and notified; this
-            // second release only fires onMouseCaptureLost when the owner
-            // never released.
-            if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
-                releaseMouse();
-            }
-            return consumed;
-        }
+void GUIManager::updateMousePosition(const SDL_Event& event) {
+    switch (event.type) {
+        case SDL_EVENT_MOUSE_MOTION:
+            m_mouseX = static_cast<int>(event.motion.x);
+            m_mouseY = static_cast<int>(event.motion.y);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            m_mouseX = static_cast<int>(event.button.x);
+            m_mouseY = static_cast<int>(event.button.y);
+            break;
+        default:
+            break;
     }
-    // 2. Keyboard events
-    else if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT) {
-        // Global menu accelerators run before focus routing (Win32 order):
-        // Alt/F10 and menu shortcuts work regardless of the focused widget.
-        if (event.type != SDL_EVENT_TEXT_INPUT) {
-            if (MenuBar* menuBar = getMenuBar()) {
-                if (menuBar->handleGlobalKey(event)) return true;
-            }
-        }
-        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_TAB) {
-            focusNextElement(!(event.key.mod & SDL_KMOD_SHIFT));
-            return true;
-        }
-        if (GUIElement* focus = getKeyboardFocus()) {
-            // If an element has keyboard focus, send events only to it
-            return focus->handleEvent(event);
-        }
-        // If no element has focus, keyboard events are ignored by the GUI
-        return false;
-    }
+}
 
-    // 3. Standard propagation for unhandled events
-    if (tooltipElement && tooltipElement->isVisible() && tooltipElement->handleEvent(event)) {
-        return true;
-    }
-
-    for (auto it = m_elements.rbegin(); it != m_elements.rend(); ++it) {
-        if ((*it)->handleEvent(event)) {
-            return true;
-        }
-    }
-
-    // Special handling for clicks outside focused elements.
-    // Focusability-aware (point 1b): a click keeps focus only when the deep
-    // hit-test lands on the focused subtree or on an element that can take
-    // focus (walking up from the deepest hit, so Button-with-Label counts).
-    // Clicks on inert widgets (Panel/Label/...) clear focus — this replaces
-    // the per-widget outside-click handlers (TextArea).
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && getKeyboardFocus()) {
-        GUIElement* hit = findElementAt(event.button.x, event.button.y);
-        bool click_on_focusable = false;
-        for (GUIElement* cur = hit; cur; cur = cur->getParent()) {
-            if (cur->canGetKeyboardFocus()) {
-                click_on_focusable = true;
-                break;
-            }
-        }
-        if (!click_on_focusable) {
-            setKeyboardFocus(nullptr);
-        }
-    }
-
-    return false;
+void GUIManager::getMousePosition(int& x, int& y) const {
+    x = m_mouseX;
+    y = m_mouseY;
 }
 
 void GUIManager::update() {
@@ -290,25 +230,17 @@ void GUIManager::cleanup() {
     // drop the handle after the standard lost-notification. The target object
     // itself is still alive here, so notifying is safe. If the target was
     // already destroyed, resolve() returns null and we just reset.
-    if (m_keyboardFocusHandle.valid()) {
-        if (GUIElement* focus = resolve(m_keyboardFocusHandle)) {
-            if (subtreeDead(focus)) {
-                m_keyboardFocusHandle.reset();
-                focus->onFocusLost();
+    m_focusManager.dropIfDead(subtreeDead);
+    if (GUIElement* capture = m_dispatcher.captureOwner()) {
+        for (GUIElement* current = capture; current; current = current->getParent()) {
+            if (current->isMarkedForDeletion()) {
+                m_dispatcher.release();
+                break;
             }
-        } else {
-            m_keyboardFocusHandle.reset();
         }
-    }
-    if (m_mouseCaptureHandle.valid()) {
-        if (GUIElement* capture = resolve(m_mouseCaptureHandle)) {
-            if (subtreeDead(capture)) {
-                m_mouseCaptureHandle.reset();
-                capture->onMouseCaptureLost();
-            }
-        } else {
-            m_mouseCaptureHandle.reset();
-        }
+    } else if (m_dispatcher.pointerCapture().active()) {
+        // Owner destroyed before cleanup: drop the stale handle silently.
+        m_dispatcher.release();
     }
 
     if (tooltipElement && tooltipElement->isMarkedForDeletion()) {
@@ -337,11 +269,9 @@ void GUIManager::cleanup() {
 
     // Post-erase: never notify — the object may be gone. Just reset stale
     // handles and refresh the context-menu cache.
-    if (m_keyboardFocusHandle.valid() && !resolve(m_keyboardFocusHandle)) {
-        m_keyboardFocusHandle.reset();
-    }
-    if (m_mouseCaptureHandle.valid() && !resolve(m_mouseCaptureHandle)) {
-        m_mouseCaptureHandle.reset();
+    m_focusManager.prune();
+    if (m_dispatcher.pointerCapture().active() && !m_dispatcher.captureOwner()) {
+        m_dispatcher.release();
     }
     m_contextMenuCache = static_cast<ContextMenu*>(resolve(m_contextMenuHandle));
     if (!m_contextMenuCache) m_contextMenuHandle.reset();
@@ -471,64 +401,43 @@ MenuBar* GUIManager::getMenuBar() const {
 }
 
 void GUIManager::captureMouse(GUIElement* element) {
-    GUIElement* current = getMouseCapture();
-    if (current == element) return;
-    if (current) {
-        current->onMouseCaptureLost();
-    }
-    m_mouseCaptureHandle = getHandle(element);
-    if (element) {
-        element->onMouseCaptureGained();
-    }
+    m_dispatcher.capture(element);
+}
+
+void GUIManager::captureMouse(GUIElement* element, bool moveOutside, bool autoReleaseOnUp) {
+    m_dispatcher.capture(element, moveOutside, autoReleaseOnUp);
 }
 
 void GUIManager::releaseMouse() {
-    if (GUIElement* current = getMouseCapture()) {
-        current->onMouseCaptureLost();
-    }
-    m_mouseCaptureHandle.reset();
+    m_dispatcher.release();
 }
 
 GUIElement* GUIManager::getMouseCapture() const {
-    return resolve(m_mouseCaptureHandle);
+    return m_dispatcher.captureOwner();
 }
 
 void GUIManager::setKeyboardFocus(GUIElement* element) {
-    GUIElement* current = getKeyboardFocus();
-    if (current == element) {
-        return;
-    }
-    if (current) {
-        current->onFocusLost();
-    }
-    m_keyboardFocusHandle = getHandle(element);
-    if (element) {
-        element->onFocusGained();
-    }
+    m_focusManager.setMechanical(element);
 }
 
 bool GUIManager::requestFocus(GUIElement* element) {
-    if (!element) {
-        setKeyboardFocus(nullptr);
-        return true;
-    }
-    if (!element->canGetKeyboardFocus() || !element->isEnabled() || !element->isEffectivelyVisible() || !isElementAlive(element)) {
-        return false;
-    }
-    setKeyboardFocus(element);
-    return true;
+    return m_focusManager.request(element);
 }
 
 GUIElement* GUIManager::getKeyboardFocus() const {
-    return resolve(m_keyboardFocusHandle);
+    return m_focusManager.get();
 }
 
 bool GUIManager::isFocusInside(const GUIElement* element) const {
-    if (!element) return false;
-    for (GUIElement* focused = getKeyboardFocus(); focused; focused = focused->getParent()) {
-        if (focused == element) return true;
-    }
-    return false;
+    return m_focusManager.isInside(element);
+}
+
+void GUIManager::pushFocusScope() {
+    m_focusManager.pushScope();
+}
+
+void GUIManager::popFocusScope(bool restore) {
+    m_focusManager.popScope(restore);
 }
 
 AnimationManager* GUIManager::getAnimationManager() {
@@ -713,5 +622,5 @@ void GUIManager::focusNextElement(bool forward) {
             index = (pos == 0) ? focusable.size() - 1 : pos - 1;
         }
     }
-    setKeyboardFocus(focusable[index]);
+    requestFocus(focusable[index]);
 }

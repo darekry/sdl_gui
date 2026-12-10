@@ -132,9 +132,9 @@ int main(int, char**) {
   pozycji kursora. Trzymając lewy przycisk można potem ciągnąć.
 - Kółko myszy działa tylko nad suwakiem: zmienia uchwyt, nad którym stoi
   kursor (hover), a gdy kursor nie jest nad żadnym — dolny.
-- Podczas dragu wyjście kursora poza obszar suwaka **puszcza uchwyt**
-  (drag nie jest kontynuowany poza widgetem) — w przeciwieństwie do
-  `Slider`, który trzyma drag również po wyjściu poza obszar.
+- Drag używa `PointerCapture` z `moveOutside`: wyjście kursora poza obszar
+  suwaka **nie puszcza** uchwytu — wartość nadal podąża za myszą i jest
+  klampowana do `[lower, upper]`/`[min, max]` (jak w `Slider`).
 - Uchwyty nie mogą się minąć: gdy dociągniesz dolny do górnego, dolny
   zatrzyma się na wartości górnej (i odwrotnie).
 - Suwak nie ma wbudowanych przycisków „<"/„>" — do precyzyjnej zmiany

@@ -478,22 +478,24 @@ void CanvasPanel::drawSelectionHighlight(SDL_Renderer* renderer, size_t index) {
     }
 }
 
-bool CanvasPanel::handleEvent(const SDL_Event& e) {
+bool CanvasPanel::handleSelf(const SDL_Event& e) {
     if (!m_enabled || !m_visible) {
         return false;
     }
-    
+
+    Panel::handleSelf(e);
+
     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
         SDL_Point abs = getAbsolutePosition();
         float localX = e.button.x - static_cast<float>(abs.x);
         float localY = e.button.y - static_cast<float>(abs.y);
-        
+
         if (localX < 0 || localX >= static_cast<float>(m_width) || localY < 0 || localY >= static_cast<float>(m_height)) {
             return false;
         }
-        
+
         auto hitElement = m_state.findElementAtPosition(static_cast<int>(e.button.x), static_cast<int>(e.button.y));
-        
+
         if (hitElement.has_value()) {
             handleElementClick(e.button.x, e.button.y, hitElement.value());
             return true;
@@ -502,18 +504,23 @@ bool CanvasPanel::handleEvent(const SDL_Event& e) {
             return true;
         }
     }
-    else if (e.type == SDL_EVENT_MOUSE_MOTION && m_isDragging) {
-        updateDrag(e.motion.x, e.motion.y);
-        return true;
-    }
-    else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
+
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
         if (m_isDragging) {
             endDrag();
             return true;
         }
     }
-    
-    return Panel::handleEvent(e);
+
+    return false;
+}
+
+bool CanvasPanel::onDragMove(int x, int y) {
+    if (!m_isDragging) {
+        return false;
+    }
+    updateDrag(static_cast<float>(x), static_cast<float>(y));
+    return true;
 }
 
 void CanvasPanel::handleCanvasClick(float mouseX, float mouseY) {

@@ -52,8 +52,8 @@ TEST_CASE("ContextMenu functionality", "[context_menu]") {
         auto optionY = 50 + 12; // center of first item
 
         manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, optionX, optionY));
-        // BUTTON_DOWN steals keyboard focus for the item button
-        REQUIRE(manager.getKeyboardFocus() != nullptr);
+        // Point 1: a Button no longer steals keyboard focus on BUTTON_DOWN.
+        REQUIRE(manager.getKeyboardFocus() == nullptr);
 
         manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, optionX, optionY));
 
@@ -174,9 +174,10 @@ TEST_CASE("ContextMenu FocusScope restores pre-show focus (1b)", "[context_menu]
     manager.showContextMenu({ContextMenuItem("Do", [&]() { fired = true; })}, 400, 100);
     REQUIRE(manager.isContextMenuVisible());
 
-    // Click the first item: Button DOWN steals focus, UP fires + closes.
+    // Click the first item: the item is a Button, which no longer steals
+    // focus on BUTTON_DOWN — the field keeps it through the whole click.
     manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 410, 110));
-    REQUIRE(manager.getKeyboardFocus() != field);
+    REQUIRE(manager.getKeyboardFocus() == field);
     manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 410, 110));
     REQUIRE(fired);
     REQUIRE_FALSE(manager.isContextMenuVisible());

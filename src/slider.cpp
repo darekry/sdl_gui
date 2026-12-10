@@ -100,13 +100,14 @@ void Slider::updateValueFromMouse(int mouseX, int mouseY) {
     setValue(newValue);
 }
 
-bool Slider::handleEvent(const SDL_Event& e) {
-    if (!m_enabled) return false;
+bool Slider::handleSelf(const SDL_Event& e) {
+    if (!m_enabled || !m_visible) return false;
 
-    if (GUIElement::handleEvent(e)) {
-        return true;
-    }
-    
+    // Children already had their chance in propagateToChildren(). The base
+    // self pass never consumes: hover/press state and track-drag are separate,
+    // so a child cannot return true before the track gesture runs.
+    GUIElement::handleSelf(e);
+
     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
         auto absPos = getAbsolutePosition();
         SDL_Rect trackArea;
@@ -118,8 +119,9 @@ bool Slider::handleEvent(const SDL_Event& e) {
         SDL_Point mousePoint = {static_cast<int>(e.button.x), static_cast<int>(e.button.y)};
         if (SDL_PointInRect(&mousePoint, &trackArea)) {
             m_isDragging = true;
-            // Motion outside the slider keeps updating the value (clamped).
-            captureMouse();
+            // PointerCapture: motion outside the slider keeps updating the
+            // value (clamped) through onDragMove().
+            captureMouse(true);
             updateValueFromMouse(static_cast<int>(e.button.x), static_cast<int>(e.button.y));
             return true;
         }
@@ -127,11 +129,6 @@ bool Slider::handleEvent(const SDL_Event& e) {
         if (m_isDragging) {
             m_isDragging = false;
             releaseMouse();
-            return true;
-        }
-    } else if (e.type == SDL_EVENT_MOUSE_MOTION) {
-        if (m_isDragging) {
-            updateValueFromMouse(static_cast<int>(e.motion.x), static_cast<int>(e.motion.y));
             return true;
         }
     } else if (e.type == SDL_EVENT_MOUSE_WHEEL && m_isHovered) {
@@ -143,6 +140,12 @@ bool Slider::handleEvent(const SDL_Event& e) {
         }
     }
     return false;
+}
+
+bool Slider::onDragMove(int x, int y) {
+    if (!m_isDragging) return false;
+    updateValueFromMouse(x, y);
+    return true;
 }
 
 ComponentType Slider::getComponentTypeId() const {

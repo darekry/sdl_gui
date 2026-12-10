@@ -305,9 +305,8 @@ TEST_CASE("Focused button does not clip siblings", "[render][pixel][focus]") {
     auto topWarm = readPixel(400, 18);
     REQUIRE(topWarm[0] == 40);
 
-    // DOWN bierze fokus + capture, UP zwalnia capture (fokus zostaje).
-    manager.processEvent(helper.createMouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 52, 465));
-    manager.processEvent(helper.createMouseEvent(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 52, 465));
+    // Point 1: focus is explicit (button presses do not steal it).
+    REQUIRE(manager.requestFocus(btnPtr));
     REQUIRE(manager.getKeyboardFocus() == btnPtr);
     for (int i = 0; i < 3; ++i) frame();
 

@@ -35,6 +35,13 @@ public:
     void setContextMenuEnabled(bool enabled) { m_contextMenuEnabled = enabled; }
     [[nodiscard]] bool isContextMenuEnabled() const { return m_contextMenuEnabled; }
 
+    // Semantic context-menu gesture hooks (RMB-down and Menu / Shift+F10):
+    // the dispatcher asks the deepest hit under the cursor and calls this.
+    [[nodiscard]] bool hasContextMenu() const override {
+        return m_contextMenuEnabled && !m_locked;
+    }
+    bool requestContextMenu(int x, int y) override;
+
     // Locked state (read-only). Shared by TextInput and TextArea.
     virtual void setLocked(bool locked);
     virtual bool isLocked() const;

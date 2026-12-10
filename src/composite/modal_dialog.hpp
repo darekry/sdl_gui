@@ -45,7 +45,7 @@ public:
     void renderOverlay(SDL_Renderer* renderer) override;
 
 protected:
-    bool handleEvent(const SDL_Event& e) override;
+    bool handleSelf(const SDL_Event& e) override;
     virtual void onConfirm() {}
     virtual void onCancel() { close(); }
 

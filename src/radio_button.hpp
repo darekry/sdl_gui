@@ -15,6 +15,7 @@ public:
     void setOnChange(OnChangeCallback callback);
 
     bool handleSelf(const SDL_Event& e) override;
+    void onMouseCaptureLost() override;
     ComponentType getComponentTypeId() const override;
 
 protected:
@@ -23,5 +24,6 @@ protected:
     bool canShareRenderCache() const override { return false; }
 private:
     bool m_isSelected = false;
+    bool m_pressedByMouse = false;
     OnChangeCallback m_onChange;
 };

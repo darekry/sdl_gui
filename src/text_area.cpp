@@ -200,25 +200,17 @@ void TextArea::draw(SDL_Renderer* renderer) {
     SDL_SetRenderClipRect(renderer, nullptr);
 }
 
-bool TextArea::handleEvent(const SDL_Event& e) {
+bool TextArea::handleSelf(const SDL_Event& e) {
     if (m_locked || !m_enabled || !m_visible) {
         return false;
     }
 
-    if (dispatchEventHook(e)) {
-        return true;
-    }
+    // Base owns hover/press state (position from the event).
+    GUIElement::handleSelf(e);
 
-    // Mouse button down - start potential drag or position cursor
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && contains(e.button.x, e.button.y)) {
-        // Right button: default text editing context menu instead of starting a drag
-        if (e.button.button == SDL_BUTTON_RIGHT) {
-            showContextMenu(e.button.x, e.button.y);
-            return true;
-        }
-
-        setState(ElementState::Hover);
-        m_isHovered = true;
+    // LMB down - focus + cursor placement + start drag selection.
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT &&
+        contains(e.button.x, e.button.y)) {
         m_manager.requestFocus(this);
         resetCursorBlink();
 
@@ -241,64 +233,19 @@ bool TextArea::handleEvent(const SDL_Event& e) {
             size_t colChars = TextEditable::charIndexAtX(line, font.get(), click_x);
             m_cursorPos = charPosFromRowColumn(row, colChars);
 
-            // Start drag selection
+            // Selection continues outside the area through PointerCapture.
             m_isDragging = true;
             m_dragStartPos = m_cursorPos;
             clearSelection();
-            // Selection continues outside the area while the button is down.
-            captureMouse();
+            captureMouse(true);
 
             updateTextOffset();
             markDirty();
         }
         return true;
     }
-    // Outside clicks: hover/drag reset stays local, but focus clearing lives
-    // in GUIManager::processEvent (focusability-aware click-outside, point
-    // 1b) — no per-widget duplicate. Fall through unconsumed so the manager
-    // runs its click-outside pass.
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !contains(e.button.x, e.button.y)) {
-        if (m_isHovered) {
-            setState(ElementState::Normal);
-            markDirty();
-        }
-        m_isHovered = false;
-        if (m_isDragging) {
-            m_isDragging = false;
-            releaseMouse();
-        }
-    }
 
-    // Mouse motion - extend selection during drag (focus-based, works outside bounds)
-    if (e.type == SDL_EVENT_MOUSE_MOTION && m_isDragging && hasKeyboardFocus()) {
-        auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
-        if (font) {
-            if (m_needs_texture_update) {
-                recalculateLines();
-                refreshTextures();
-                m_needs_texture_update = false;
-            }
-            auto abs_pos = getAbsolutePosition();
-            int line_height = TTF_GetFontHeight(font.get());
-            int mouse_y = static_cast<int>(e.motion.y) - abs_pos.y - 2 + m_scroll_offset_y;
-            int mouse_x = static_cast<int>(e.motion.x) - abs_pos.x - 2 - m_text_offset_x;
-
-            size_t row = static_cast<size_t>(std::max(0, mouse_y / line_height));
-            row = std::min(row, m_lines.size() - 1);
-
-            const auto& line = m_lines[row];
-            size_t colChars = TextEditable::charIndexAtX(line, font.get(), mouse_x);
-            m_cursorPos = charPosFromRowColumn(row, colChars);
-
-            setSelection(m_dragStartPos, m_cursorPos);
-            updateTextOffset();
-            resetCursorBlink();
-            markDirty();
-        }
-        return true;
-    }
-
-    // Mouse button up - end drag
+    // LMB up - end drag selection.
     if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && m_isDragging) {
         m_isDragging = false;
         releaseMouse();
@@ -324,10 +271,6 @@ bool TextArea::handleEvent(const SDL_Event& e) {
     }
 
     if (!hasKeyboardFocus()) {
-        if (e.type == SDL_EVENT_MOUSE_MOTION && m_enabled && m_visible) {
-            processHoverTooltip(contains(e.motion.x, e.motion.y));
-        }
-        processButtonEvent(e);
         return false;
     }
 
@@ -369,32 +312,29 @@ bool TextArea::handleEvent(const SDL_Event& e) {
         } else if (e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT) {
             size_t totalChars = utf8::charCount(m_text);
             size_t new_pos = m_cursorPos;
+            bool canMove = false;
             if (e.key.key == SDLK_LEFT && m_cursorPos > 0) {
                 new_pos = m_cursorPos - 1;
+                canMove = true;
             } else if (e.key.key == SDLK_RIGHT && m_cursorPos < totalChars) {
                 new_pos = m_cursorPos + 1;
-            } else {
-                new_pos = m_cursorPos; // at boundary: not handled
-                eventHandled = false;
-                if (e.type == SDL_EVENT_MOUSE_MOTION && m_enabled && m_visible) {
-                    processHoverTooltip(contains(e.motion.x, e.motion.y));
-                }
-                processButtonEvent(e);
-                return false;
+                canMove = true;
             }
-            if (shiftPressed) {
-                if (!m_hasSelection) {
-                    m_selectionStart = m_cursorPos;
-                    m_hasSelection = true;
+            if (canMove) {
+                if (shiftPressed) {
+                    if (!m_hasSelection) {
+                        m_selectionStart = m_cursorPos;
+                        m_hasSelection = true;
+                    }
+                    m_selectionEnd = new_pos;
+                } else {
+                    clearSelection();
                 }
-                m_selectionEnd = new_pos;
-            } else {
-                clearSelection();
+                m_cursorPos = new_pos;
+                updateTextOffset();
+                markDirty();
+                eventHandled = true;
             }
-            m_cursorPos = new_pos;
-            updateTextOffset();
-            markDirty();
-            eventHandled = true;
         } else if (e.key.key == SDLK_UP || e.key.key == SDLK_DOWN) {
             size_t current_line = getLineFromPosition(m_cursorPos);
             size_t current_column = getColumnFromPosition(m_cursorPos);
@@ -486,12 +426,40 @@ bool TextArea::handleEvent(const SDL_Event& e) {
         }
     }
 
-    if (e.type == SDL_EVENT_MOUSE_MOTION && m_enabled && m_visible) {
-        processHoverTooltip(contains(e.motion.x, e.motion.y));
-    }
-    processButtonEvent(e);
-
     return eventHandled;
+}
+
+bool TextArea::onDragMove(int x, int y) {
+    if (!m_isDragging || !hasKeyboardFocus()) {
+        return false;
+    }
+
+    auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+    if (!font) {
+        return false;
+    }
+    if (m_needs_texture_update) {
+        recalculateLines();
+        refreshTextures();
+        m_needs_texture_update = false;
+    }
+    auto abs_pos = getAbsolutePosition();
+    int line_height = TTF_GetFontHeight(font.get());
+    int mouse_y = y - abs_pos.y - 2 + m_scroll_offset_y;
+    int mouse_x = x - abs_pos.x - 2 - m_text_offset_x;
+
+    size_t row = static_cast<size_t>(std::max(0, mouse_y / line_height));
+    row = std::min(row, m_lines.size() - 1);
+
+    const auto& line = m_lines[row];
+    size_t colChars = TextEditable::charIndexAtX(line, font.get(), mouse_x);
+    m_cursorPos = charPosFromRowColumn(row, colChars);
+
+    setSelection(m_dragStartPos, m_cursorPos);
+    updateTextOffset();
+    resetCursorBlink();
+    markDirty();
+    return true;
 }
 
 void TextArea::renderOverlay(SDL_Renderer* renderer) {

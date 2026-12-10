@@ -130,5 +130,8 @@ int main(int, char**) {
   schowek), ale tekst pozostaje widoczny i można go ustawić przez `setText`.
 - **Schowek**: wklejanie Ctrl+V działa tylko przy fokusie; tekst wklejany jest
   w pozycji kursora, zastępując ewentualne zaznaczenie.
+- **Menu kontekstowe**: RMB lub klawisz Menu/Shift+F10 (hit-test pod kursorem)
+  otwiera wspólne menu Cut/Copy/Paste/Select All; `setContextMenuEnabled(false)`
+  je wyłącza.
 - Do odczytu treści z poziomu callbacku użyj argumentu (`TextInput*`) lub
   `ElementRef` — widget może zostać usunięty zanim callback zostanie wywołany.

@@ -131,9 +131,9 @@ int main(int, char**) {
   wygodniejsze są drag albo kółko. Są to zwykłe `Button` (dzieci suwaka);
   przez `getDecrementButton()`/`getIncrementButton()` możesz je dostylować,
   ale nie usuwaj ich ani nie przejmuj ownership — zarządza nimi `Slider`.
-- Kursor myszy nie jest przechwytywany podczas dragu — przeciąganie poza
-  obszar suwaka nie zmienia wartości (w przeciwieństwie do `RangeSlider`,
-  który puszcza uchwyt po wyjściu poza obszar).
+- Drag używa `PointerCapture` z `moveOutside`: po wyjściu kursora poza
+  obszar suwaka wartość nadal podąża za myszą (klampowana do `[min, max]`),
+  a `onMouseCaptureLost` kończy gest przy ukryciu/disable/usunięciu widgetu.
 - Suwak przecina tylko tor i uchwyt — styl z `Panel` (tło, obramowanie)
   widoczny jest wokół nich; kolor uchwytu pochodzi z `thumbColor` stylu
   (`setThumbColor`), z fallbackiem do `borderColor` dla starszych motywów.

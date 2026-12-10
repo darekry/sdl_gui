@@ -42,19 +42,40 @@ void RadioButton::setOnChange(OnChangeCallback callback) {
 }
 
 bool RadioButton::handleSelf(const SDL_Event& e) {
-    auto previousState = m_state;
+    if (!m_enabled || !m_visible) {
+        return false;
+    }
+
     GUIElement::handleSelf(e);
 
-    if (m_enabled && m_visible) {
-        if (previousState == ElementState::Pressed && m_state == ElementState::Hover) {
-             if (!m_isSelected) {
+    // Explicit press/release contract: a click is a completed LMB gesture on
+    // this button, never an inference from Pressed→Hover state transitions.
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT &&
+        contains(e.button.x, e.button.y)) {
+        m_pressedByMouse = true;
+        captureMouse();
+        return true;
+    }
+
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
+        if (m_pressedByMouse) {
+            m_pressedByMouse = false;
+            releaseMouse();
+            if (contains(e.button.x, e.button.y) && !m_isSelected) {
                 setSelected(true);
             }
             return true;
         }
     }
-    
+
     return false;
+}
+
+void RadioButton::onMouseCaptureLost() {
+    m_pressedByMouse = false;
+    if (m_state == ElementState::Pressed) {
+        setState(ElementState::Normal);
+    }
 }
 
 ComponentType RadioButton::getComponentTypeId() const {

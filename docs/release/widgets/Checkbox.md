@@ -4,7 +4,7 @@ Przełącznik dwustanowy (zaznaczone/odznaczone). Użyj go do opcji włącz/wył
 
 ## Przeznaczenie
 
-Checkbox przechowuje stan boolowski i wywołuje callback przy każdej zmianie (kliknięcie lub Space, gdy ma focus klawiaturowy). Callback dostaje wskaźnik do checkboxa oraz nową wartość — to inny wzorzec niż w `Button` (gdzie callback dostaje `GUIElement*`). Stan można też ustawiać programowo przez `setChecked()`.
+Checkbox przechowuje stan boolowski i wywołuje callback przy każdej zmianie (kliknięcie lub Space, gdy ma focus klawiaturowy). Callback dostaje wskaźnik do checkboxa oraz nową wartość — to inny wzorzec niż w `Button` (gdzie callback dostaje `GUIElement*`). Stan można też ustawiać programowo przez `setChecked()`. Kliknięcie nie kradnie fokusu klawiatury — fokus ustawiaj przez Tab/`requestFocus`.
 
 ## Tworzenie
 

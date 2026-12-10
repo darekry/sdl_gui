@@ -52,8 +52,9 @@ void ContextMenu::clearItems() {
 void ContextMenu::showAt(int x, int y) {
     // FocusScope push: remember where to return on hide. Skip when focus is
     // already inside (re-show while interacting keeps the original target).
-    if (!m_manager.isFocusInside(this)) {
-        m_returnFocus = m_manager.getHandle(m_manager.getKeyboardFocus());
+    if (!m_focusScopePushed && !m_manager.isFocusInside(this)) {
+        m_manager.pushFocusScope();
+        m_focusScopePushed = true;
     }
     positionMenu(x, y);
     setVisible(true);
@@ -68,40 +69,30 @@ void ContextMenu::showAt(int x, int y) {
 }
 
 void ContextMenu::hide() {
-    // FocusScope pop with auto-restore (point 1b): the clicked item grabbed
-    // keyboard focus on BUTTON_DOWN. If focus is still inside this menu, hand
-    // it back to the pre-show target instead of dropping it — otherwise
-    // GUIManager::render keeps painting the item through the focus-overlay
-    // pass even though the menu is hidden (ghost button with a focus outline,
-    // gone only after clicking elsewhere). The handle self-nulls when the
-    // target died, so restore degrades to a plain clear. Focus from outside
-    // the menu (e.g. a text field the user kept typing in) is never touched.
-    if (m_manager.isFocusInside(this)) {
-        m_manager.setKeyboardFocus(m_manager.resolve(m_returnFocus));
+    // FocusScope pop with auto-restore: if focus is still inside the menu,
+    // hand it back to the pre-show target. Focus that moved elsewhere (e.g. a
+    // text field the user kept typing in) is never touched. The saved handle
+    // self-nulls when the target died, so restore degrades to a plain clear.
+    if (m_focusScopePushed) {
+        m_manager.popFocusScope(m_manager.isFocusInside(this));
+        m_focusScopePushed = false;
     }
-    m_returnFocus.reset();
     setVisible(false);
     m_panel->setVisible(false);
     markDirty();
 }
 
-bool ContextMenu::handleEvent(const SDL_Event& event) {
+bool ContextMenu::handleSelf(const SDL_Event& event) {
     if (!m_visible || !m_enabled) return false;
 
-    // First, let the panel handle the event
-    if (m_panel->handleEvent(event)) {
+    // Children (the item panel) already ran in propagateToChildren().
+    // A press outside the menu closes it; clicks inside are left to the items.
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && shouldCloseOnClick(event)) {
+        closeMenu();
         return true;
     }
 
-    // Check for clicks outside the menu area
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-        if (shouldCloseOnClick(event)) {
-            closeMenu();
-            return true;
-        }
-    }
-
-    return GUIElement::handleEvent(event);
+    return GUIElement::handleSelf(event);
 }
 
 void ContextMenu::draw([[maybe_unused]] SDL_Renderer* renderer) {

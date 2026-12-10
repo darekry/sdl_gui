@@ -52,12 +52,12 @@ void RangeSlider::updateValueFromMouse(int mouseX, int mouseY) {
     }
 }
 
-bool RangeSlider::handleEvent(const SDL_Event& e) {
-    if (!m_enabled) return false;
+bool RangeSlider::handleSelf(const SDL_Event& e) {
+    if (!m_enabled || !m_visible) return false;
 
-    if (GUIElement::handleEvent(e)) {
-        return true;
-    }
+    // Base self pass never consumes: children had their chance above, and the
+    // track/thumb gesture below cannot be swallowed before it runs.
+    GUIElement::handleSelf(e);
 
     if (e.type == SDL_EVENT_MOUSE_MOTION) {
         auto absPos = getAbsolutePosition();
@@ -65,9 +65,8 @@ bool RangeSlider::handleEvent(const SDL_Event& e) {
         int thumbSize = (m_orientation == Orientation::Horizontal) ? std::min(getHeight(), 20) : std::min(getWidth(), 20);
 
         if (m_activeThumb != ActiveThumb::None) {
-            // Drag continues outside the widget: the thumb keeps following
-            // the mouse (ratio is clamped in updateValueFromMouse).
-            updateValueFromMouse(static_cast<int>(e.motion.x), static_cast<int>(e.motion.y));
+            // Drag continues outside the widget through EventDispatcher's
+            // onDragMove(); hover bookkeeping still follows the pointer.
             return true;
         }
 
@@ -113,12 +112,12 @@ bool RangeSlider::handleEvent(const SDL_Event& e) {
             if (SDL_PointInRect(&mousePoint, &lowerRect)) {
                 m_activeThumb = ActiveThumb::Lower;
                 m_hoveredThumb = ActiveThumb::Lower;
-                captureMouse();
+                captureMouse(true);
                 return true;
             } else if (SDL_PointInRect(&mousePoint, &upperRect)) {
                 m_activeThumb = ActiveThumb::Upper;
                 m_hoveredThumb = ActiveThumb::Upper;
-                captureMouse();
+                captureMouse(true);
                 return true;
             } else if (contains(mousePoint.x, mousePoint.y)) {
                 float ratio = std::clamp(static_cast<float>(mousePoint.x - absPos.x) / static_cast<float>(getWidth()), 0.0f, 1.0f);
@@ -132,7 +131,7 @@ bool RangeSlider::handleEvent(const SDL_Event& e) {
                     m_hoveredThumb = ActiveThumb::Upper;
                     setUpperValue(clickValue);
                 }
-                captureMouse();
+                captureMouse(true);
                 return true;
             }
         } else {
@@ -146,12 +145,12 @@ bool RangeSlider::handleEvent(const SDL_Event& e) {
             if (SDL_PointInRect(&mousePoint, &lowerRect)) {
                 m_activeThumb = ActiveThumb::Lower;
                 m_hoveredThumb = ActiveThumb::Lower;
-                captureMouse();
+                captureMouse(true);
                 return true;
             } else if (SDL_PointInRect(&mousePoint, &upperRect)) {
                 m_activeThumb = ActiveThumb::Upper;
                 m_hoveredThumb = ActiveThumb::Upper;
-                captureMouse();
+                captureMouse(true);
                 return true;
             } else if (contains(mousePoint.x, mousePoint.y)) {
                 float ratio = std::clamp(static_cast<float>(mousePoint.y - absPos.y) / static_cast<float>(getHeight()), 0.0f, 1.0f);
@@ -165,7 +164,7 @@ bool RangeSlider::handleEvent(const SDL_Event& e) {
                     m_hoveredThumb = ActiveThumb::Upper;
                     setUpperValue(clickValue);
                 }
-                captureMouse();
+                captureMouse(true);
                 return true;
             }
         }
@@ -187,6 +186,13 @@ bool RangeSlider::handleEvent(const SDL_Event& e) {
         }
     }
     return false;
+}
+
+bool RangeSlider::onDragMove(int x, int y) {
+    if (m_activeThumb == ActiveThumb::None) return false;
+    // Clamped in updateValueFromMouse: remains correct far outside bounds.
+    updateValueFromMouse(x, y);
+    return true;
 }
 
 ComponentType RangeSlider::getComponentTypeId() const {

@@ -140,8 +140,11 @@ public:
     void setOnSelectionChange(SelectionCallback callback);
     
     // GUIElement overrides
-    bool handleEvent(const SDL_Event& e) override;
+    bool handleSelf(const SDL_Event& e) override;
+    bool onDragMove(int x, int y) override;
     void onMouseCaptureLost() override;
+    [[nodiscard]] bool hasContextMenu() const override;
+    bool requestContextMenu(int x, int y) override;
     [[nodiscard]] ComponentType getComponentTypeId() const override;
     
     // Overlay for the cell editor
@@ -194,7 +197,6 @@ private:
 
     // Helper methods for event handling
     bool handleMouseButtonDown(const SDL_Event& e);
-    bool handleMouseMotion(const SDL_Event& e);
     bool handleMouseWheel(const SDL_Event& e);
     bool handleKeyboard(const SDL_Event& e);
     void handleHeaderClick(int localX, int localY);

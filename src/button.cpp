@@ -58,41 +58,34 @@ bool Button::handleSelf(const SDL_Event& e) {
         return false;
     }
 
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && contains(e.button.x, e.button.y)) {
-        setState(ElementState::Pressed);
+    // State + hover live in the base (position from the event, one
+    // contains()). A Button never takes keyboard focus on press: focus is a
+    // focus-policy decision (Tab/requestFocus), not a side effect of a click.
+    const bool wasHovered = m_isHovered;
+    GUIElement::handleSelf(e);
+
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT &&
+        contains(e.button.x, e.button.y)) {
+        m_pressedByMouse = true;
         captureMouse();
-        m_manager.requestFocus(this);
         return true;
     }
 
     if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
-        if (m_state == ElementState::Pressed) {
+        if (m_pressedByMouse) {
+            m_pressedByMouse = false;
             releaseMouse();
-            // Fix: Check mouse position before setting state
-            if (contains(e.button.x, e.button.y)) {
-                setState(ElementState::Hover);
-                if (m_onClick) {
-                    m_onClick(this);
-                }
-            } else {
-                setState(ElementState::Normal);
+            if (contains(e.button.x, e.button.y) && m_onClick) {
+                m_onClick(this);
             }
             return true;
         }
     }
 
-    if (e.type == SDL_EVENT_MOUSE_MOTION) {
-        if (m_state != ElementState::Pressed) {
-            bool inside = contains(e.motion.x, e.motion.y);
-            ElementState nextState = inside ? ElementState::Hover : ElementState::Normal;
-            if (nextState != m_state) {
-                setState(nextState);
-                if (inside && m_onMouseOver) {
-                    m_onMouseOver(this);
-                }
-            }
-            processHoverTooltip(inside);
-        }
+    // Edge-triggered mouse-over callback (hover transition handled by base).
+    if (e.type == SDL_EVENT_MOUSE_MOTION && !m_pressedByMouse && !wasHovered &&
+        m_isHovered && m_onMouseOver) {
+        m_onMouseOver(this);
     }
 
     if (hasKeyboardFocus()) {
@@ -111,12 +104,11 @@ bool Button::handleSelf(const SDL_Event& e) {
         }
     }
 
-    processButtonEvent(e);
-
     return false;
 }
 
 void Button::onMouseCaptureLost() {
+    m_pressedByMouse = false;
     // Drag abandoned (hidden/disabled mid-press): drop the visual press state.
     if (m_state == ElementState::Pressed) {
         setState(ElementState::Normal);

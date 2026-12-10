@@ -122,15 +122,12 @@ ComponentType ListView::getComponentTypeId() const {
     return ComponentType::ListView;
 }
 
-bool ListView::handleEvent(const SDL_Event& e) {
-    if (dispatchEventHook(e)) {
-        return true;
-    }
-
+bool ListView::handleSelf(const SDL_Event& e) {
     if (e.type == SDL_EVENT_KEY_DOWN) {
         switch (e.key.key) {
             case SDLK_LEFT:
             case SDLK_RIGHT:
+                // Horizontal navigation is left to the focus policy.
                 return false;
             case SDLK_RETURN:
             case SDLK_KP_ENTER:
@@ -146,6 +143,6 @@ bool ListView::handleEvent(const SDL_Event& e) {
                 break;
         }
     }
-    
-    return StringGrid::handleEvent(e);
+
+    return StringGrid::handleSelf(e);
 }

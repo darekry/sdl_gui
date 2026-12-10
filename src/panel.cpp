@@ -33,14 +33,6 @@ bool Panel::handleSelf(const SDL_Event& event) {
         }
     }
     
-    // Drag handling - checked BEFORE hover to avoid lag
-    if (m_is_dragging && event.type == SDL_EVENT_MOUSE_MOTION) {
-        int parentX = m_parent ? m_parent->getAbsolutePosition().x : 0;
-        int parentY = m_parent ? m_parent->getAbsolutePosition().y : 0;
-        setPosition(static_cast<int>(event.motion.x) - parentX - m_drag_offset.x, static_cast<int>(event.motion.y) - parentY - m_drag_offset.y);
-        return true;
-    }
-
     if (m_is_dragging && event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT) {
         m_is_dragging = false;
         releaseMouse();
@@ -50,6 +42,16 @@ bool Panel::handleSelf(const SDL_Event& event) {
     // Hover + press state: shared base implementation (was a hand-rolled
     // hover block + processButtonEvent here).
     return GUIElement::handleSelf(event);
+}
+
+bool Panel::onDragMove(int x, int y) {
+    if (!m_is_dragging) {
+        return false;
+    }
+    int parentX = m_parent ? m_parent->getAbsolutePosition().x : 0;
+    int parentY = m_parent ? m_parent->getAbsolutePosition().y : 0;
+    setPosition(x - parentX - m_drag_offset.x, y - parentY - m_drag_offset.y);
+    return true;
 }
 
 ComponentType Panel::getComponentTypeId() const {

@@ -9,6 +9,10 @@ ModalDialog::ModalDialog(GUIManager& manager, int x, int y, int width, int heigh
 
 void ModalDialog::close() {
     m_isOpen = false;
+    // Stop input immediately: the element is erased on the next cleanup(), but
+    // until then handleEvent() must not route to its children (the old
+    // handleEvent() checked m_isOpen before the child pass).
+    setVisible(false);
     markForDeletion();
 }
 
@@ -28,14 +32,13 @@ void ModalDialog::renderOverlay(SDL_Renderer* renderer) {
     render(renderer);
 }
 
-bool ModalDialog::handleEvent(const SDL_Event& e) {
+bool ModalDialog::handleSelf(const SDL_Event& e) {
     if (!m_isOpen || !m_visible) return false;
 
-    if (dispatchEventHook(e)) return true;
-
-    // Children first (buttons, inputs) — a focused TextInput consumes Enter
-    // itself, so the dialog confirm below only fires when no child took it.
-    if (Panel::handleEvent(e)) return true;
+    // Children already ran in propagateToChildren() — a focused TextInput
+    // consumes Enter itself, so the dialog confirm only fires when no child
+    // took it.
+    if (Panel::handleSelf(e)) return true;
 
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) {
         onCancel();

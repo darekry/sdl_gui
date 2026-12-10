@@ -123,31 +123,58 @@ public:
     /**
      * @brief Widget's own event handling (Template Method hook, point 1).
      *
-     * handleEvent() runs the fixed pipeline: propagateToChildren() →
-     * handleSelf() → processRightClick(). Widgets override handleSelf(),
-     * NOT handleEvent(): child-DFS and RMB consumption live in the base.
-     * Default: hover update (MOTION) + press-state update, consumes nothing.
-     * Widgets that still override handleEvent() (TextInput/TextArea/...) keep
-     * working — migration to handleSelf() is incremental.
+     * handleEvent() runs the fixed pipeline: dispatchEventHook() →
+     * (disabled? state=Disabled) → propagateToChildren() → handleSelf() →
+     * processRightClick(). Widgets override handleSelf()/onDragMove(), NOT
+     * handleEvent(): child-DFS, hover from the event position and RMB
+     * consumption live in the base. EventDispatcher owns hit-testing,
+     * PointerCapture and the keyboard context-menu gesture.
+     * Default: hover update (all mouse events) + press-state update; consumes
+     * nothing.
      */
     virtual bool handleSelf(const SDL_Event& e);
+    /**
+     * @brief Drag gesture hook (PointerCapture), called with window coords.
+     *
+     * While this element owns the mouse capture, EventDispatcher calls
+     * onDragMove() for every motion event (including positions outside the
+     * widget when the capture allows moveOutside). Widgets implement drag
+     * semantics here instead of parsing SDL_EVENT_MOUSE_MOTION in
+     * handleSelf()/handleEvent(). Return true when the move was consumed.
+     */
+    virtual bool onDragMove(int /*x*/, int /*y*/) { return false; }
     void processHoverTooltip(bool currentlyHovered);
     void processButtonEvent(const SDL_Event& e);
+
+    // Semantic context-menu gesture (RMB-down and Menu / Shift+F10 share it).
+    // hasContextMenu() advertises a target without firing anything; the
+    // dispatcher uses it to pick the deepest hit under the cursor.
+    // requestContextMenu() opens the menu and returns true when consumed.
+    // Text fields and grids override both to provide their own menu.
+    [[nodiscard]] virtual bool hasContextMenu() const {
+        return static_cast<bool>(m_onRightClick);
+    }
+    virtual bool requestContextMenu(int x, int y);
 
     // Right mouse button (context menu trigger).
     // Called with the element and the click position in window coordinates.
     // The element consumes the RMB press, so ancestors do not fire their own callbacks.
     using OnRightClickCallback = std::function<void(GUIElement*, float x, float y)>;
-    void setOnRightClickCallback(OnRightClickCallback callback) { m_onRightClick = std::move(callback); }    void render(SDL_Renderer* renderer);
+    void setOnRightClickCallback(OnRightClickCallback callback) { m_onRightClick = std::move(callback); }
+    [[nodiscard]] bool hasOnRightClickCallback() const { return static_cast<bool>(m_onRightClick); }
+    void render(SDL_Renderer* renderer);
     
     virtual bool isOverlay() const { return false; }
     virtual void renderOverlay(SDL_Renderer* renderer);
     void setClipChildren(bool clip);
 
     
-    void setEnabled(bool enabled) { m_enabled = enabled; }
+    // Out-of-line: hiding/disabling an element that owns the pointer capture
+    // releases it immediately (onMouseCaptureLost once, no waiting for the
+    // next mouse event).
+    void setEnabled(bool enabled);
     [[nodiscard]] bool isEnabled() const { return m_enabled; }
-    void setVisible(bool visible) { m_visible = visible; }
+    void setVisible(bool visible);
     [[nodiscard]] bool isVisible() const { return m_visible; }
     [[nodiscard]] bool isHovered() const { return m_isHovered; }
     // Transient per-element opacity (0 = invisible, 1 = opaque). Unlike Style
@@ -242,6 +269,9 @@ public:
     // reset the drag state (m_isDragging/m_activeThumb/...). Hover returns
     // with the next real motion event (no synthetic events).
     void captureMouse();
+    // Explicit PointerCapture options: moveOutside keeps onDragMove() alive
+    // beyond the widget bounds; autoReleaseOnUp ends the gesture on LMB up.
+    void captureMouse(bool moveOutside, bool autoReleaseOnUp = true);
     // Releases only when this element is the current capture owner.
     void releaseMouse();
     [[nodiscard]] bool hasMouseCapture() const;

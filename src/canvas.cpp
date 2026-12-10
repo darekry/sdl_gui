@@ -140,43 +140,36 @@ void Canvas::drawSegment(SDL_Renderer* renderer, SDL_Point a, SDL_Point b) {
     SDL_SetRenderTarget(renderer, oldTarget);
 }
 
-bool Canvas::handleEvent(const SDL_Event& e) {
+bool Canvas::handleSelf(const SDL_Event& e) {
     if (!m_enabled || !m_visible) {
         return false;
     }
 
-    SDL_Renderer* renderer = m_manager.getRenderer();
-    ensureTexture(renderer);
+    GUIElement::handleSelf(e);
 
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
-        if (contains(e.button.x, e.button.y)) {
-            SDL_Point local = windowToLocal(static_cast<int>(e.button.x), static_cast<int>(e.button.y));
-            local.x = iclamp(local.x, 0, std::max(0, m_texW - 1));
-            local.y = iclamp(local.y, 0, std::max(0, m_texH - 1));
-            m_drawing = true;
-            m_last = local;
-            // Draw the starting point
-            SDL_Texture* oldTarget = SDL_GetRenderTarget(renderer);
-            SDL_SetRenderTarget(renderer, m_canvasTex.get());
-            SetDrawColor(renderer, m_penColor);
-            putBrush(renderer, local.x, local.y);
-            SDL_SetRenderTarget(renderer, oldTarget);
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT &&
+        contains(e.button.x, e.button.y)) {
+        SDL_Renderer* renderer = m_manager.getRenderer();
+        ensureTexture(renderer);
 
-            // Capture the mouse to keep drawing while dragging
-            captureMouse();
-            return true;
-        }
-    } else if (e.type == SDL_EVENT_MOUSE_MOTION) {
-        if (m_drawing) {
-            SDL_Point cur = windowToLocal(static_cast<int>(e.motion.x), static_cast<int>(e.motion.y));
-            cur.x = iclamp(cur.x, 0, std::max(0, m_texW - 1));
-            cur.y = iclamp(cur.y, 0, std::max(0, m_texH - 1));
+        SDL_Point local = windowToLocal(static_cast<int>(e.button.x), static_cast<int>(e.button.y));
+        local.x = iclamp(local.x, 0, std::max(0, m_texW - 1));
+        local.y = iclamp(local.y, 0, std::max(0, m_texH - 1));
+        m_drawing = true;
+        m_last = local;
+        // Draw the starting point
+        SDL_Texture* oldTarget = SDL_GetRenderTarget(renderer);
+        SDL_SetRenderTarget(renderer, m_canvasTex.get());
+        SetDrawColor(renderer, m_penColor);
+        putBrush(renderer, local.x, local.y);
+        SDL_SetRenderTarget(renderer, oldTarget);
 
-            drawSegment(renderer, m_last, cur);
-            m_last = cur;
-            return true;
-        }
-    } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
+        // Capture the mouse to keep drawing while dragging (onDragMove).
+        captureMouse(true);
+        return true;
+    }
+
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
         if (m_drawing) {
             m_drawing = false;
             releaseMouse();
@@ -184,8 +177,24 @@ bool Canvas::handleEvent(const SDL_Event& e) {
         }
     }
 
-    // For other events delegate to base logic (hover/tooltip etc.)
-    return GUIElement::handleEvent(e);
+    return false;
+}
+
+bool Canvas::onDragMove(int x, int y) {
+    if (!m_drawing) {
+        return false;
+    }
+
+    SDL_Renderer* renderer = m_manager.getRenderer();
+    ensureTexture(renderer);
+
+    SDL_Point cur = windowToLocal(x, y);
+    cur.x = iclamp(cur.x, 0, std::max(0, m_texW - 1));
+    cur.y = iclamp(cur.y, 0, std::max(0, m_texH - 1));
+
+    drawSegment(renderer, m_last, cur);
+    m_last = cur;
+    return true;
 }
 
 void Canvas::onMouseCaptureLost() {
