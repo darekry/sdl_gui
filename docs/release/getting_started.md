@@ -16,6 +16,38 @@ Jeśli SDL3 jest zainstalowane w niestandardowej lokalizacji (np. pod
 export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig
 ```
 
+## Budowanie biblioteki z repozytorium
+
+Repozytorium używa `nob.c` (jeden plik, bez CMake). Zbudowany `nob` jest
+samoodtwarzający, więc po zmianach w `nob.c` wystarczy ponownie uruchomić
+`./nob`.
+
+```bash
+cc -o nob nob.c        # bootstrap (tylko raz / po zmianie nob.c)
+./nob examples         # wszystkie przykłady → output/
+./nob test             # testy jednostkowe (Catch2)
+./nob release          # dist/: sdl_gui.hpp, sdl_gui.h, libsdl_gui.a/.so, docs/
+./nob bench            # output/bench_gui, output/bench_mem
+./nob clean
+```
+
+Tryb release z optymalizacjami (`-O3 -march=native -flto`):
+
+```bash
+./nob -r examples
+./nob -r bench
+```
+
+Gotowe przykłady uruchamia się bezpośrednio z `output/`:
+
+```bash
+./output/00_hello_world
+./output/45_wysiwyg_editor
+./output/30_json_parser examples/comprehensive_layout.json
+```
+
+Pełna lista przykładów: [examples/](../../examples/) (70 dem C++ + 16 C).
+
 ## Kompilacja i linkowanie
 
 ### C++ (biblioteka współdzielona)
@@ -197,3 +229,24 @@ int main(int, char**) {
 | Elementy oznaczone `markForDeletion()` pozostają | Brak `manager.cleanup()` w pętli. |
 | Aplikacja nie startuje: `SDL_Init failed` / `TTF_Init failed` | SDL3 lub SDL3_ttf niepoprawnie zainstalowane — sprawdź `pkg-config --modversion sdl3 sdl3-ttf` i `PKG_CONFIG_PATH`. |
 | Błąd linkowania `-lsdl_gui` | Ustaw `-L dist`; przy statycznej `libsdl_gui.a` podaj pełną ścieżkę do pliku. |
+
+## SDL3 vs SDL2 — szybka ściąga
+
+Biblioteka targetuje wyłącznie SDL3. Jeśli portujesz kod z SDL2, najczęstsze
+różnice w API:
+
+| SDL2 | SDL3 |
+|------|------|
+| `SDL_QUIT` | `SDL_EVENT_QUIT` |
+| `SDL_QueryTexture` | `SDL_GetTextureSize` (`float*`) |
+| `SDL_RenderFillRect` (`SDL_Rect*`) | `SDL_RenderFillRect` (`SDL_FRect*`) |
+| `SDL_RenderCopy` | `SDL_RenderTexture` (`SDL_FRect*`) |
+| `e.key.keysym.sym` | `e.key.key` (płaska struktura) |
+| `e.button.x/y` (`int`) | `e.button.x/y` (`float`) |
+| `SDL_WINDOWEVENT` | osobne `SDL_EVENT_WINDOW_*` |
+| `SDL_CreateRenderer(-1, flags)` | `SDL_CreateRenderer(NULL)` |
+| `SDL_ShowCursor(0/1)` | `SDL_HideCursor()` / `SDL_ShowCursor()` |
+| `TTF_RenderUTF8_Blended` | `TTF_RenderText_Blended` (+ długość) |
+| `TTF_SizeUTF8` | `TTF_GetStringSize` (+ długość, zwraca `bool`) |
+| `SDL2_gfx` (`roundedBoxRGBA`) | `SDL_RenderGeometry` (wbudowane) |
+| `SDL_Init()` zwraca `< 0` | `SDL_Init()` zwraca `bool` |

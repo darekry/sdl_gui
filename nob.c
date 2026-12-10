@@ -1724,20 +1724,10 @@ static bool build_non_unity(bool release) {
 
 // ========== BENCH ==========
 
-// Synthetic GUI benchmark on a REAL window (see bench/bench_gui.cpp).
-// Builds output/bench_gui; run it directly, e.g.:
-//   ./output/bench_gui --widgets 200 --seconds 5
-//   ./output/bench_gui --sweep --seconds 5 --save bench_baseline.json
-//   ./output/bench_gui --compare bench_baseline.json
-static bool build_bench(bool release) {
-    nob_mkdir_if_not_exists(OUTPUT_DIR);
-    init_globals();
-
-    if (!build_unity_object(release, false)) return false;
-
-    // NOTE: bench_gui.cpp uses no embedded assets or GPU shaders.
-    const char *src = BENCH_DIR "/bench_gui.cpp";
-    const char *exe = OUTPUT_DIR "/bench_gui";
+// Compile one bench source against the unity object.
+static bool build_bench_binary(const char *name, const char *src, bool release) {
+    // NOTE: bench sources use no embedded assets or GPU shaders.
+    const char *exe = nob_temp_sprintf("%s/%s", OUTPUT_DIR, name);
     const char *unity_obj = OUTPUT_DIR "/all.o";
 
     Nob_File_Paths inputs = {0};
@@ -1762,6 +1752,24 @@ static bool build_bench(bool release) {
     }
 
     nob_log(INFO, "Bench ready: %s", exe);
+    return true;
+}
+
+// Synthetic GUI benchmarks (see bench/*.cpp):
+//   bench_gui — event/render/layout throughput on a REAL window
+//   bench_mem — headless RSS of N mixed widgets
+// Run e.g.:
+//   ./output/bench_gui --widgets 200 --seconds 5
+//   ./output/bench_gui --compare bench_baseline.json
+//   ./output/bench_mem 1000 10000 50000
+static bool build_bench(bool release) {
+    nob_mkdir_if_not_exists(OUTPUT_DIR);
+    init_globals();
+
+    if (!build_unity_object(release, false)) return false;
+
+    if (!build_bench_binary("bench_gui", BENCH_DIR "/bench_gui.cpp", release)) return false;
+    if (!build_bench_binary("bench_mem", BENCH_DIR "/bench_mem.cpp", release)) return false;
     return true;
 }
 

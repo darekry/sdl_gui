@@ -31,6 +31,7 @@ bezpośrednio przez `SDL_Renderer`.
 | [managers.md](managers.md) | Menedżery: `GUIManager`, `TimerManager`, `AnimationManager`, `FontManager`, `TextureManager` |
 | [resources.md](resources.md) | Zasoby: tekstury, fonty, animacje, asset embedded, typy pomocnicze |
 | [c_api.md](c_api.md) | API C (`sdl_gui.h`) — tworzenie kontekstu, widgety, animacje i timery z poziomu C |
+| [performance.md](performance.md) | Zmierzony koszt pamięci (do 50 000 widgetów) i wydajność zdarzeń, benchmarki |
 
 ## Wymagania systemowe
 

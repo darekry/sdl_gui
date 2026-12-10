@@ -14,6 +14,7 @@ prawdy dla odbiorców biblioteki (nie mają dostępu do `src/`).
 - [Menedżery](release/managers.md) — FontManager, TextureManager, TimerManager, AnimationManager, ScreenManager, WindowManager
 - [Zasoby](release/resources.md) — Style/Theme, Anchor, SDLApp, GUIContext, parsery, logowanie
 - [C API](release/c_api.md) — referencja `sdl_gui.h` (200 funkcji)
+- [Pamięć i wydajność](release/performance.md) — koszt pamięci przy 100–50 000 widgetów, benchmarki
 
 ## Archiwum (`docs/archive/` — nieaktualne, tylko historyczne)
 
@@ -53,7 +54,7 @@ prawdy dla odbiorców biblioteki (nie mają dostępu do `src/`).
 |-----------|-------------|
 | `src/` | Library implementation (C++23) |
 | `src/composite/` | DialogBox, MessageBox, FileDialog |
-| `examples/` | 65 example applications (00–64) |
+| `examples/` | 70 example applications (00–69) + 16 w C (`examples/c/`) |
 | `tests/` | Unit tests (Catch2) |
 | `docs/` | Documentation (EN/PL) |
 | `docs/release/` | End-user docs, copied to `dist/docs/` by `./nob release` |
