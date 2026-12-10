@@ -76,8 +76,29 @@ units.addItem("&Imperial").setRadio(false);
 | `setEnabled(bool)` | Wyszarzenie; pozycja nie aktywuje się i jest pomijana strzałkami |
 | `setCommand(id)` | Zamiast `action` — komenda dla `MenuBar::setCommandHandler()` (JSON/C API) |
 
-Kolejność aktywacji: `action` → `command` → handler paska. Pozycja z podmenu
+Kolejność aktywacji: `action` → `command` (integer `setCommandIdHandler(int)`) →
+`command` (string `setCommandHandler(string_view)`) paska. Pozycja z podmenu
 otwiera je zamiast wywoływać akcję. Check/radio zmieniają stan przed akcją.
+Zmiany modelu po otwarciu menu wymagają `refreshMenus()` (popupy przeliczają
+metryki; menu wywołuje to samo automatycznie po mutacji przez `onChanged`).
+
+## API paska (stan i sterowanie)
+
+| Metoda `MenuBar` | Opis |
+|-------------------|------|
+| `size_t getMenuCount() const` / `MenuItem* getMenu(size_t index) const` | Liczba menu głównych / węzeł po indeksie |
+| `SDL_Rect getTitleRect(size_t index) const` | Prostokąt tytułu w współrzędnych okna (pozycjonowanie, testy) |
+| `void openMenu(size_t index)` / `void closeMenus()` | Programowe otwarcie menu / zamknięcie całego stosu popupów |
+| `void clearMenus()` | Usuwa całe drzewo menu (popupy odpinają się od modelu) |
+| `bool isMenuOpen() const` / `bool isMenuMode() const` | Czy otwarty jest popup / czy aktywny jest tryb menu z klawiatury |
+| `int getOpenMenuIndex() const` / `size_t getOpenPopupDepth() const` | Indeks otwartego menu głównego (`-1` = brak) / głębokość stosu popupów |
+| `MenuPopup* getTopPopup() const` / `MenuPopup* getPopupFor(const MenuItem* owner) const` | Najgłębszy popup / popup węzła (m.in. do `MenuPopup::refresh()`) |
+| `void setCommandIdHandler(std::function<void(int)> handler)` | Handler integerowych command id (po `action`, przed stringiem) |
+| `void refreshMenus()` | Przemierza tytuły i odświeża wszystkie popupy |
+
+`MenuPopup` jest klasą wewnętrzną paska (jeden `MenuPopup` per węzeł
+z dziećmi) — nie tworzy się go samodzielnie ani nie dodaje do managera.
+Jej publiczne API (`openAt`/`hide`/`refresh`/`isOpen`) woła `MenuBar`.
 
 ## Klawiatura i mysz (zachowanie Win32)
 
@@ -140,13 +161,15 @@ callbacków. Pełny opis: [c_api.md](../c_api.md#menubar), przykład:
 }
 ```
 
-Akcje w JSON to `command` — podłącz jeden handler:
+Akcje w JSON to `command` — podłącz jeden handler (string lub integer id):
 
 ```cpp
 menu->setCommandHandler([](std::string_view command) {
     if (command == "file.save") save();
     else if (command == "options.sound") toggleSound();
 });
+// integerowe id pozycji (setCommandId na MenuItem / C API):
+menu->setCommandIdHandler([](int id) { /* ... */ });
 ```
 
 Fixture: `tests/data/menu.json`, test: `tests/test_layout_parser.cpp`.

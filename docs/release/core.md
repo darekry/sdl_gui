@@ -66,8 +66,8 @@ osobny styl. Style ustawia się setterami (wygodnie) lub przez `Style`
 | `void setBorder(ElementState state, SDL_Color color, int width)` | Obramowanie |
 | `void setBorderRadius(ElementState state, int radius)` | Zaokrąglenie rogów (0 = ostre) |
 
-Efektywny styl elementu wyliczany jest kaskadowo (wewnętrznie przez
-`getComposedStyle(state)`, metodę chronioną — dostępną w podklasach):
+Efektywny styl elementu wyliczany jest kaskadowo (przez publiczne
+`getComposedStyle(state)`):
 
 1. styl lokalny dla stanu (`m_localStyles[state]`),
 2. motyw dla typu widgetu i stanu (`Theme`),
@@ -107,6 +107,34 @@ std::string_view getID() const;
 Identyfikator do identyfikacji elementów w hierarchii (np. przy parsowaniu
 layoutów); nie ma wpływu na renderowanie.
 
+```cpp
+void setControlId(int id);   int getControlId() const;   // Win16 dialog id; -1 = brak (C API waliduje 0..0xffff)
+GUIElement* findById(std::string_view id) const;          // DFS, też ten element; nullptr gdy brak
+GUIElement* findByControlId(int control_id) const;        // DFS po control id
+bool isEffectivelyVisible() const;   // m_visible AND wszyscy przodkowie widoczni
+size_t getChildCount() const;  GUIElement* getChild(size_t index) const;
+```
+
+`findById`/`findByControlId` przeszukują poddrzewo tego elementu
+(włącznie z nim). `isEffectivelyVisible()` używają fokus i kryteria
+eligibility — dziecko ukrytego rodzica nie łapie fokusu.
+
+### Hooki draw/event i komendy
+
+```cpp
+void setDrawHook(DrawPhase phase, DrawHook::Callback callback, void* userdata = nullptr);
+void clearDrawHooks();  bool hasDrawHooks() const;
+void setEventHook(EventHook::Callback callback, void* userdata = nullptr);
+void clearEventHook();
+void notifyCommand(int command_id);   // do najbliższego przodka FormDialog (no-op poza formem)
+```
+
+`DrawPhase::{Before,Replace,After}` + `EventHook` (`bool(SDL_Event, local_x,
+local_y, userdata)`, `true` konsumuje) — owner-draw bez podklasy: element
+z draw-hookiem renderuje się direct do lokalnego targetu (`{0,0,w,h}`,
+clip przodków w lokalnych współrzędnych, rotacja ignorowana, brak cache).
+Hooki to podstawa `CustomControl` — patrz [widgets/CustomControl.md](widgets/CustomControl.md).
+
 ### Widoczność i enabled
 
 ```cpp
@@ -125,12 +153,44 @@ bool isHovered() const;
 void setAnchor(const Anchor& anchor);
 const Anchor& getAnchor() const;
 bool hasAnchor() const;
-void applyAnchor(int parentWidth, int parentHeight);
-void updateLayout(int parentWidth, int parentHeight);
-virtual void layoutChildren();   // aranżacja dzieci (LayoutPass)
 void updateLayout(int parentWidth, int parentHeight);   // własny rect + layoutChildren()
+virtual void layoutChildren();   // aranżacja dzieci (LayoutPass)
 void setLayoutManager(std::unique_ptr<ILayoutManager> manager);   // null = AnchorLayout
+void setDock(Dock dock);   // Top/Bottom/Left/Right/Fill/None (dane dla DockLayout)
+Dock getDock() const;
 ```
+
+Dokowanie (`Dock` + `DockLayout`): kontener z `DockLayout` układa pasy
+w kolejności dzieci — `Top`/`Bottom` = pełna szerokość i własna wysokość,
+`Left`/`Right` = pełna wysokość i własna szerokość, `Fill` = reszta po
+poprzednikach (zwykle ostatni); `None` jest pomijany przez `DockLayout`
+(anchor nadal działa), niewidoczne dzieci nie zjadają przestrzeni,
+a anchor dzieci dokowanych jest ignorowany. Kontener instaluje layout
+przez `setLayoutManager(std::make_unique<DockLayout>(spacing, padL, padT,
+padR, padB))`; parser layoutu czyta `dock="top|bottom|left|right|fill"`
+per węzeł i `layout="dock"` na kontenerze.
+
+### Opacity i fade
+
+```cpp
+void setOpacity(float opacity);   // 0–1, clampowane; stan animacji, nie Style/Theme
+float getOpacity() const;
+float getEffectiveOpacity() const;   // iloczyn po łańcuchu rodziców
+void fadeOut(uint32_t durationMs,
+             std::function<void()> onComplete = nullptr,
+             std::function<float(float)> easing = Easing::linear);
+void fadeOutAndDelete(uint32_t durationMs,
+                      std::function<float(float)> easing = Easing::linear);
+```
+
+Opacity aplikowana jest w czasie blitu (bez przebudowy cache'a), więc
+fade kontenera gaśnie też dzieci. `fadeOutAndDelete` wyłącza input
+z góry i oznacza element do usunięcia po zakończeniu animacji
+(usunięcie jak zwykle w `cleanup()`); ticki trzymają `ElementRef`,
+więc usunięcie elementu w trakcie fade to bezpieczny no-op.
+Ograniczenie: widgety direct-render (`Canvas`, `StringGrid`,
+`ShaderPanel`…) rysują poza cache'em i centralna modulacja ich nie
+obejmuje — ich `drawDirect()` musiałby sam pytać `getEffectiveOpacity()`.
 
 `Anchor` definiuje pozycję/rozmiar elementu względem rodzica: tryb per oś
 (`HAnchor::{None,Left,Center,Right,Stretch}`,
@@ -246,17 +306,25 @@ T* create(GUIElement* parent, Args&&... args);   // dziecko parenta
 ### Fokus i przechwytywanie myszy
 
 ```cpp
-void setKeyboardFocus(GUIElement* element);
+void setKeyboardFocus(GUIElement* element);   // mechaniczne: przypisuje bezwarunkowo (nullptr czyści)
+bool requestFocus(GUIElement* element);       // polityka fokusu: tylko zarejestrowane, focusowalne, enabled i widoczne (efektywnie)
 GUIElement* getKeyboardFocus() const;
 void focusNextElement(bool forward);   // Tab (true) / Shift+Tab (false)
+void pushFocusScope();  void popFocusScope(bool restore = true);  // overlaye (menu/dialogi) zapisują i przywracają fokus
 
 void captureMouse(GUIElement* element);   // zdarzenia myszy trafiają do elementu aż do releaseMouse()
+void captureMouse(GUIElement* element, bool moveOutside, bool autoReleaseOnUp = true);
 void releaseMouse();
+GUIElement* getMouseCapture() const;
+GUIElement* getActiveOverlay() const;   // najwyższy widoczny overlay albo nullptr
 ```
 
 `captureMouse` przydaje się w widgetach przeciąganych (np. suwaki, rozdzielacze
 panelów) — mysz może wyjechać poza obszar elementu, a element nadal dostaje
-zdarzenia.
+zdarzenia (`moveOutside` utrzymuje `onDragMove` poza bounds; patrz
+[patterns.md](patterns.md#9-zdarzenia-hover-i-fokus-dispatcher)). Widgety
+powinny brać fokus przez `requestFocus` (polityka); `setKeyboardFocus`
+zostało dla niskopoziomowych ścieżek (gesty menu, testy).
 
 ### ElementRef — bezpieczne odniesienia
 
@@ -312,7 +380,8 @@ bool isElementAlive(GUIElement* element) const;
 | `SharedTexture` | `std::shared_ptr<SDL_Texture>` | Współdzielona tekstura z automatycznym usuwaniem |
 | `SharedFont` | `std::shared_ptr<TTF_Font>` | Współdzielony font z automatycznym usuwaniem |
 | `Orientation` | `enum class Orientation { Horizontal, Vertical }` | Dla suwaków, pasków postępu itd. |
-| `Anchor` | Struktura `{float left, top, right, bottom}` + presety | Responsywny layout — pełny opis w [resources.md](resources.md) |
+| `Anchor` | Struktura `{HAnchor h, VAnchor v, int left/top/right/bottom}` + presety | Responsywny layout — pełny opis w [resources.md](resources.md) |
+| `Dock` | `enum class Dock { None, Top, Bottom, Left, Right, Fill }` | Dokowanie do krawędzi kontenera z `DockLayout` |
 
 ### Theme i ThemePresets
 

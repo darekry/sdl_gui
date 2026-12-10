@@ -40,7 +40,7 @@ manager.setTheme(ThemePresets::createDarkTheme());  // KONIECZNE przed renderowa
 auto btn = manager.create<Button>(10, 10, 120, 40, "Kliknij");      // top-level
 
 auto panel = manager.create<Panel>(0, 0, 300, 200);
-auto label = manager.create<Label>(panel, 10, 50, 100, 30, "0");    // dziecko panelu
+auto label = manager.create<Label>(panel, 10, 50, "0");    // dziecko panelu (Label bez rect w ctorze)
 ```
 
 ### Pętla główna

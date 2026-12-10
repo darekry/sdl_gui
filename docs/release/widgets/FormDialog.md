@@ -18,6 +18,7 @@ form.setOnCommand([&](int id) { if (id == 1) form.end(0); });
   setItemRect` operują po `control id`.
 - `setItemText` przywraca przypisany rect (Label nie może „uciec” z
   auto-size po zmianie tekstu).
+- `setTitle(std::string_view)` / `getTitle()` — tytuł paska 30 px (ustawiany też w konstruktorze; pusty tytuł = brak paska).
 - `end(result)` → `closeWithResult(result)`; `isClosed()`, `getResult()`.
 - Tytuł rysowany jest jako pasek 30 px (pusty = brak paska). W
   przeciwieństwie do `DialogBox` formularz **nie jest przeciągalny**.

@@ -133,7 +133,7 @@ wycentruj ręcznie po `setText`.
 
 ### Tracked ownership, buildery i style (`ui_helpers`)
 
-Trzy najczęściej powtarzane wzorce z ~65 przykładów, zamknięte w helperach
+Trzy najczęściej powtarzane wzorce z 70 przykładów, zamknięte w helperach
 (przykłady 04/05/06/10/36/42/44/49/51/55):
 
 ```cpp
@@ -242,8 +242,9 @@ w pikselach (int) — np. `Anchor::center()`, `Anchor::fill(10)`,
 
 ## 6. Okna dialogowe (overlay)
 
-`DialogBox` i `MessageBox` to widgety overlay — renderują się nad resztą
-interfejsu i przechwytują fokus. Najprościej przez statyczne fabryki:
+`DialogBox`, `FileDialog`, `ColorDialog`, `FormDialog` (wspólna baza
+`ModalDialog`) i helper `MessageBox` to widgety overlay — renderują się
+nad resztą interfejsu i przechwytują fokus. Najprościej przez statyczne fabryki:
 
 ```cpp
 // komunikat informacyjny

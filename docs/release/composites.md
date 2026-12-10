@@ -1,17 +1,28 @@
 # Komponenty złożone
 
 Gotowe, wyższej klasy komponenty dialogowe zbudowane z podstawowych widgetów
-(Panel, Label, Button, TextInput, StringGrid). Wszystkie trzy klasy są
+(Panel, Label, Button, TextInput, StringGrid). `DialogBox`, `FileDialog`,
+`ColorDialog` i `FormDialog` dziedziczą wspólną bazę `ModalDialog`
+(`MessageBox` to statyczny helper na `DialogBox`) — wszystkie są
 **overlayami** — `isOverlay()` zwraca `true`, przez co GUIManager renderuje je
 nad pozostałymi elementami, a focus i interakcja nie wychodzą poza dialog.
 Dialogi nie potrzebują własnego okna SDL — żyją wewnątrz jednego renderera.
+
+Baza `ModalDialog : Panel` (patrz `src/composite/modal_dialog.hpp`) daje:
+`close()` (oznacza do usunięcia w `cleanup()`), `closeWithResult(int)` +
+`getResult()` (kod wyniku, domyślnie `-1`), `isOpen()`, `centerInViewport()`
+(viewport z managera), `renderOverlay` oraz ścieżkę klawiszy: najpierw
+dzieci, potem Esc → `onCancel()`, Enter/KP_ENTER → `onConfirm()`
+(nadpisują ją dialogi pochodne; w `DialogBox` Enter jest konsumowany
+jako no-op, więc przyciski komend obsługują Enter własną obsługą).
 
 ## DialogBox
 
 Dialog z tytułem (opcjonalnie), komunikatem i zestawem przycisków akcji.
 Uniwersalny komponent — `Confirm` (Tak/Nie), `Alert` (OK) i `Custom`
-(dowolna liczba przycisków). Dziedziczy po `Panel`, więc działa na nim cała
-baza `GUIElement` (style, anchor, tooltip itd.).
+(dowolna liczba przycisków). Dziedziczy po `ModalDialog` (a przez niego
+`Panel`), więc działa na nim cała baza `GUIElement` (style, anchor,
+tooltip itd.) oraz modalne `close()`/`isOpen()`/`closeWithResult()`.
 
 ### Tworzenie
 
@@ -249,3 +260,25 @@ FileDialog* fd = FileDialog::createOpen(
 - Jeśli w trybie `Open` pole nazwy pliku jest puste przy kliknięciu Open,
   używane jest ostatnie zaznaczenie (`getSelectedFile()`).
 - `startPath` i `setCurrentPath()` akceptują ścieżki względne i absolutne.
+
+## ColorDialog
+
+Modalny picker koloru RGB/HSV — pełna strona:
+[widgets/ColorDialog.md](widgets/ColorDialog.md).
+
+```cpp
+ColorDialog::create(manager, "Wybierz kolor", SDL_Color{98, 114, 164, 255},
+                    [](SDL_Color c) { /* zastosuj c po OK */ });
+```
+
+Fabryka sama dodaje dialog do managera i centruje go (jak `FileDialog`);
+callback `void(SDL_Color)` leci raz po OK (Enter), Cancel/Esc zamyka bez
+callbacka. Kolor bieżący/początkowy: `getColor()` / `getInitial()`,
+ustawianie programowe: `setColor(c)`. Przykład: `examples/67_color_dialog.cpp`.
+
+## FormDialog / ModalDialog
+
+`FormDialog` (generyczny host dialogu z rejestrem control-id) ma własną
+stronę: [widgets/FormDialog.md](widgets/FormDialog.md). Wspólna baza
+`ModalDialog` (`close`/`closeWithResult`/`getResult`/`isOpen`/
+`centerInViewport`, Esc→Cancel, Enter→Confirm) opisana we wstępie powyżej.

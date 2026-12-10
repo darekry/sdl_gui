@@ -87,7 +87,7 @@ int main(int, char**) {
                                                "assets/fonts/font.ttf", 16);
         area->setText("Witaj w notatniku!\nZawijanie wierszy jest domyślnie włączone.");
 
-        auto counter = std::make_unique<Label>(manager, 20, 430, 400, 30, "Znaki: 0");
+        auto counter = std::make_unique<Label>(manager, 20, 430, "Znaki: 0");
         auto counterRef = manager.makeRef(counter.get());
         auto areaRef = manager.makeRef(area.get());
 
@@ -97,14 +97,14 @@ int main(int, char**) {
             }
         });
 
-        auto wrapLabel = std::make_unique<Label>(manager, 50, 467, 180, 24, "Zawijanie wierszy");
+        auto wrapLabel = std::make_unique<Label>(manager, 50, 467, "Zawijanie wierszy");
         auto wrap = std::make_unique<Checkbox>(manager, 20, 465, 24, 24);
         wrap->setChecked(true);
         wrap->setOnChange([areaRef](Checkbox*, bool checked) {
             if (areaRef) areaRef->setWordWrap(checked);
         });
 
-        auto lockLabel = std::make_unique<Label>(manager, 290, 467, 180, 24, "Tylko do odczytu");
+        auto lockLabel = std::make_unique<Label>(manager, 290, 467, "Tylko do odczytu");
         auto lock = std::make_unique<Checkbox>(manager, 260, 465, 24, 24);
         lock->setOnChange([areaRef](Checkbox*, bool checked) {
             if (areaRef) areaRef->setLocked(checked);

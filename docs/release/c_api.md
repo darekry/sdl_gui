@@ -100,6 +100,9 @@ typedef enum {
 | `const char* sdlgui_element_get_id(sdlgui_element_t e)` | Pobiera ID (ważne do następnej modyfikacji) |
 | `const char* sdlgui_element_get_type(sdlgui_element_t e)` | Nazwa typu: `"Button"`, `"Label"`, `"Panel"` itd. |
 | `void sdlgui_element_set_anchor(sdlgui_element_t e, sdlgui_anchor_t anchor)` | Anchor (responsywny layout) |
+| `void sdlgui_element_set_dock(sdlgui_element_t e, int dock)` | Dokowanie do krawędzi kontenera (`sdlgui_dock_t`: `SDLGUI_DOCK_NONE/TOP/BOTTOM/LEFT/RIGHT/FILL`) |
+| `int sdlgui_element_get_dock(sdlgui_element_t e)` | Bieżąca wartość docka (`sdlgui_dock_t`) |
+| `void sdlgui_element_set_dock_layout(sdlgui_element_t e, int spacing, int pad_left, int pad_top, int pad_right, int pad_bottom)` | Instaluje `DockLayout` na kontenerze (zastępuje domyślny `AnchorLayout`; brak czyszczenia — ustaw inny manager albo zostaw) i przelicza layout od razu |
 | `void sdlgui_element_set_rotation(sdlgui_element_t e, double angle_degrees)` | Obrót w stopniach |
 | `void sdlgui_element_mark_for_deletion(sdlgui_element_t e)` | Oznacza do usunięcia (wykonane przez `sdlgui_cleanup()`) |
 | `void sdlgui_element_set_can_get_keyboard_focus(sdlgui_element_t e, int can_focus)` | Czy element może dostać focus z Tab |
@@ -421,6 +424,7 @@ paska. Pozycje nie mają własnych callbacków — noszą identyfikator komendy
 | `sdlgui_menu_item_t sdlgui_menu_item_add_submenu(sdlgui_menu_item_t parent, const char* text)` | Dodaje podmenu |
 | `void sdlgui_menu_item_add_separator(sdlgui_menu_item_t parent)` | Separator |
 | `void sdlgui_menu_item_set_shortcut(sdlgui_menu_item_t item, const char* shortcut)` | Wyświetla skrót i rejestruje akcelerator (`Ctrl+S`, `F10`, …) |
+| `void sdlgui_menu_item_set_shortcut_display(sdlgui_menu_item_t item, const char* shortcut)` | Wariant display-only: rysuje skrót, ale **nie** rejestruje akceleratora |
 | `void sdlgui_menu_item_set_enabled(sdlgui_menu_item_t item, int enabled)` | Włącz/wyłącz pozycję |
 | `void sdlgui_menu_item_set_check_type(sdlgui_menu_item_t item, sdlgui_menu_check_t type)` | `SDLGUI_MENU_CHECK_NONE/CHECK/RADIO` |
 | `void sdlgui_menu_item_set_checked(sdlgui_menu_item_t item, int checked)` | Ustawia zaznaczenie (zwykła pozycja staje się checkiem) |
@@ -845,10 +849,16 @@ nie używa cache'u; rotacja + hook to udokumentowane ograniczenie.
 |---------|------|
 | `sdlgui_form_create(gui, title, x,y,w,h)` | Nowy formularz (overlay, top-level) |
 | `sdlgui_form_add_widget(form, id, child)` | Przepina element top-level + nadaje control id |
-| `sdlgui_form_add_static/button/edit/custom(...)` | Tworzy i rejestruje element |
+| `sdlgui_form_add_static(form, id, text, x,y,w,h)` | Tworzy i rejestruje `Label` |
+| `sdlgui_form_add_button(form, id, text, x,y,w,h)` | Tworzy i rejestruje `Button` (podłącza `on_command(id)`) |
+| `sdlgui_form_add_edit(form, id, text, x,y,w,h)` | Tworzy i rejestruje `TextInput` |
+| `sdlgui_form_add_custom(form, id, x,y,w,h)` | Tworzy i rejestruje `CustomControl` |
 | `sdlgui_form_find_item(form, id)` | Element po control id |
 | `sdlgui_form_get_item_rect(form, id, out)` | Prostokąt lokalny itemu |
-| `sdlgui_form_set_item_visible/enabled/text/rect(...)` | Modyfikacja itemu (`1`/`0`) |
+| `sdlgui_form_set_item_visible(form, id, visible)` | Widoczność itemu (`1`/`0`) |
+| `sdlgui_form_set_item_enabled(form, id, enabled)` | Aktywność itemu (`1`/`0`) |
+| `sdlgui_form_set_item_text(form, id, text)` | Tekst itemu (przywraca przypisany rect — `Label` nie ucieka z auto-size) |
+| `sdlgui_form_set_item_rect(form, id, x,y,w,h)` | Prostokąt itemu |
 | `sdlgui_form_end(form, result)` / `sdlgui_form_get_result` / `sdlgui_form_is_closed` | Wynik i stan |
 | `sdlgui_form_set_on_command(form, cb, userdata)` | `(form, id, userdata)` |
 | `sdlgui_form_create_from_items(...)` | Budowa z `sdlgui_form_item_desc_t[]` |

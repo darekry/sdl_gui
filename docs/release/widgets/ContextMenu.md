@@ -38,6 +38,8 @@ manager.addElement(std::move(menu));
 | `void showAt(int x, int y)` | Pozycjonuje menu (przycinając do krawędzi okna) i pokazuje je |
 | `void hide()` | Ukrywa menu |
 | `bool isVisible() const` | Czy menu jest widoczne |
+| `size_t getItemCount() const` | Liczba pozycji łącznie z separatorami (introspekcja/testy) |
+| `bool isItemEnabled(size_t index) const` | Czy pozycja o indeksie jest aktywna (`false` dla separatorów i poza zakresem) |
 
 Wewnętrzna struktura elementu:
 
@@ -54,7 +56,9 @@ struct ContextMenuItem {
 
 Callbacki przekazuje się w `addItem` jako `action` — są wywoływane po
 kliknięciu w element, po czym menu jest zamykane. Menu samo obsługuje
-zdarzenia: `handleEvent` zamyka menu po kliknięciu poza jego obszarem.
+zdarzenia: bazowy pipeline w `handleSelf` zamyka menu po kliknięciu
+poza jego obszarem (`FocusScope` zapisuje fokus sprzed otwarcia
+i przywraca go przy ukryciu).
 Jeśli w akcji odwołujesz się do widgetów przeniesionych do managera,
 używaj `ElementRef` utworzonego przed `std::move`.
 
@@ -119,15 +123,16 @@ int main(int, char**) {
 
 - Menu otwiera się tylko przez `showAt(x, y)` — współrzędne są w
   przestrzeni okna (tak jak `e.button.x/y` z eventu SDL3).
-- `showAt` przycina pozycję do krawędzi okna, ale wewnętrznie używa stałego
-  rozmiaru okna 800×600 — przy oknie innego rozmiaru menu może nie być
-  idealnie dopasowane do krawędzi.
+- `showAt` przycina pozycję do krawędzi okna na podstawie viewportu
+  managera (`getWindowSize`, niezmiennik NonZero) — działa przy dowolnym
+  rozmiarze okna, także po `handleResize`.
 - Szerokość menu jest stała (200 px), wysokość elementu 25 px, separatora
   8 px — dopasuj liczbę elementów do okna.
 - Kliknięcie w element z `action == nullptr` (i `enabled == true`) zamyka
   menu bez akcji. Kliknięcie poza menu zawsze zamyka menu.
 - `addSeparator` to zwykły element wizualny (szary `Panel`) — nie ma akcji.
 - Po `clearItems()` menu pozostaje ukryte aż do następnego `showAt`.
-- Elementy są budowane (jako przyciski wewnątrz `Panel`) dopiero przy
-  pierwszym `showAt` — zmiana `addItem` po pokazaniu menu wymaga ponownego
-  `showAt`, aby odświeżyć listę.
+- Elementy są budowane (jako przyciski wewnątrz `Panel`) przy pierwszym
+  `showAt`; gdy menu jest widoczne, `addItem`/`addSeparator`/`clearItems`
+  przebudowują listę od razu (eager rebuild w ścieżce zdarzeń), gdy jest
+  ukryte — przy następnym `showAt`.

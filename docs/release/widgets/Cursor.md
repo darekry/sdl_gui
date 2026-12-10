@@ -37,6 +37,9 @@ manager.setCursor(std::move(cursor));
 | Metoda | Opis |
 |--------|------|
 | `void setCursorTexture(CursorState state, const std::string& path, int hotspotX = 0, int hotspotY = 0)` | Przypisuje statyczną teksturę do stanu; `hotspot` to punkt „celownika” w pikselach tekstury |
+| `void setCursorSurface(CursorState state, SDL_Surface* surface, int hotspotX = 0, int hotspotY = 0)` | Buduje teksturę stanu z pikseli surfaces callera (surface **nie** jest przejmowany — można zwolnić od razu); przełącza z trybu systemowego z powrotem na overlay |
+| `void setSystemCursor(SDL_SystemCursor cursor)` | Pokazuje natywny kursor SDL i wyłącza rysowanie overlay; kolejne `setCursorTexture`/`setCursorSurface` wracają do overlay |
+| `bool isSystemCursor() const` | Czy aktywny jest tryb kursora systemowego |
 | `void setAnimatedCursor(CursorState state, const std::string& path, int totalFrames, int rows = 1, float fps = 12.0f, int hotspotX = 0, int hotspotY = 0)` | Animowany kursor ze sprite sheetu (klatki numerowane wierszami); `totalFrames <= 0` = zwykła tekstura; animacja działa przez `AnimationManager` |
 | `void setState(CursorState state)` | Przełącza bieżący stan; jeśli stan faktycznie się zmienił, woła `onStateChanged` |
 | `CursorState getState() const` | Bieżący stan |
@@ -58,8 +61,10 @@ manager.setCursor(std::move(cursor));
 
 Kursor nie konsumuje zdarzeń — `GUIManager` karmi jego pozycję centralnie
 przy każdym evencie myszy (jedno źródło prawdy, działa też podczas
-przechwycenia myszy) i woła `render` podczas renderowania. Przed pierwszym
-eventem pozycja pochodzi z systemowego stanu myszy.
+przechwycenia myszy) i woła `render` podczas renderowania. Serwis pozycji
+(`MousePositionService` w `GUIManager`, zasilany przez `EventDispatcher`)
+jest jedynym źródłem prawdy — kursor nie odpytuje `SDL_GetMouseState`;
+przed pierwszym eventem myszy pozycja to `(0, 0)`.
 
 ## Przykład
 
@@ -144,5 +149,8 @@ if (e.type == SDL_EVENT_MOUSE_MOTION) {
   tryb aplikacji), kiedy wywołać `setState`.
 - `setVisible(false)` pokazuje z powrotem systemowy kursor; usunięcie
   obiektu `Cursor` (lub koniec aplikacji) również go przywraca.
+- Tryb systemowy (`setSystemCursor`) wyłącza rysowanie overlay całkowicie;
+  powrót do grafiki własnej następuje przez następne `setCursorTexture`
+  albo `setCursorSurface` dla dowolnego stanu.
 - Animowany kursor to sprite sheet — liczba kolumn to `ceil(totalFrames / rows)`,
   klatki numerowane wierszami, tak jak w `AnimatedImage`.

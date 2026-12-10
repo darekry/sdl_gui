@@ -25,7 +25,7 @@ nothing per frame; only world drawing runs every frame.
 When units need widget behavior (click selection, hover tooltips, animated
 sheets, HP overlays), keep the sim texture-free and render each entity with
 an `AnimatedImage`-based widget parented to a `WorldView` camera
-(`docs/release/widgets/WorldView.md`):
+(`dist/docs/widgets/WorldView.md`):
 
 - sim objects hold only a position/size/collision struct (no `SDL_Texture*`,
   no renderer); view state (animation row, stepping, HP fraction, selection)
@@ -213,6 +213,10 @@ MessageBox::showQuestion(manager, "Quit to menu?",
 auto dlg = DialogBox::createWithTitle(manager, "Settings", "Pick speed",
                                       {"1x", "2x", "4x"}, [](int idx) { /* ... */ });
 manager.addElement(std::move(dlg));
+
+// color picker (factory adds itself, callback fires on OK only):
+ColorDialog::create(manager, "Team color", SDL_Color{200, 60, 60, 255},
+                    [](SDL_Color c) { /* apply team color */ });
 ```
 
 Dialogs are overlays: GUI outside them is inert while open. Do not keep the

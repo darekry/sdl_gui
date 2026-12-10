@@ -72,6 +72,11 @@ a rect constructor (e.g. `Label`) become children via
 | Radial menus / dashboards | `ArcContainer` (children arranged on an arc) | widgets/ArcContainer.md |
 | Sprites / loading animations | `AnimatedImage` (sprite sheets) | widgets/AnimatedImage.md |
 | Drawing / annotation | `Canvas` (pen color, clear) | widgets/Canvas.md |
+| Static images / pixel art | `Image` (Fit/Stretch/Center/None, nearest scaling) | widgets/Image.md |
+| Custom mouse cursor | `Cursor` (9 states, animated sheets, system-cursor mode) | widgets/Cursor.md |
+| Shader effects / GPU panels | `ShaderPanel` (requires GPU renderer) | widgets/ShaderPanel.md |
+| Win32 menu bar | `MenuBar` (submenus, check/radio, shortcuts, mnemonics) | widgets/MenuBar.md |
+| Game world camera | `WorldView` (2D pan over world-sized content) | widgets/WorldView.md |
 
 ## Form pattern
 
@@ -112,10 +117,16 @@ manager.addElement(std::move(dlg));
 FileDialog* fd = FileDialog::createOpen(manager, "Open layout",
     [](const std::string& path) { /* load path */ },
     ".", "*.json");
+
+ColorDialog::create(manager, "Accent color", SDL_Color{98, 114, 164, 255},
+                    [](SDL_Color c) { /* apply on OK */ });
 ```
 
-- `DialogBox`/`FileDialog` must be added via `manager.addElement(...)`;
-  `MessageBox` adds itself. All are overlays — GUI behind them is inert.
+- `DialogBox` must be added via `manager.addElement(...)`;
+  `MessageBox`, `FileDialog` and `ColorDialog` factories add themselves.
+  All share the `ModalDialog` base (`closeWithResult`/`getResult`,
+  Esc→Cancel, Enter→Confirm) and are overlays — GUI behind them is inert.
+  Generic forms with control-id registries: `FormDialog` (`widgets/FormDialog.md`).
 - `FileDialog` callback receives the full path; the dialog closes itself.
   Do not store the returned pointer beyond the dialog's lifetime.
 - Dialog buttons mark the dialog for deletion — use `ElementRef` if the

@@ -9,11 +9,11 @@ prawdy dla odbiorców biblioteki (nie mają dostępu do `src/`).
 - [Getting Started](release/getting_started.md) — instalacja SDL3, kompilacja, linkowanie, Hello World
 - [Fundamenty (core)](release/core.md) — GUIElement, GUIManager, ElementRef, cykl życia
 - [Wzorce użycia](release/patterns.md) — zalecane wzorce i typowe pułapki
-- [Widgety](release/widgets/README.md) — 28 widgetów (Button, Slider, StringGrid, TextArea, MenuBar, MenuList, FormDialog, CustomControl, Image, ShaderPanel, ...)
-- [Kompozyty](release/composites.md) — DialogBox, MessageBox, FileDialog
+- [Widgety](release/widgets/README.md) — strony widgetów (Button, Slider, StringGrid, TextArea, MenuBar, MenuList, FormDialog, CustomControl, Image, ShaderPanel, ColorDialog; DialogBox/FileDialog w composites.md)
+- [Kompozyty](release/composites.md) — DialogBox, MessageBox, FileDialog, ColorDialog, FormDialog (baza ModalDialog)
 - [Menedżery](release/managers.md) — FontManager, TextureManager, TimerManager, AnimationManager, ScreenManager, WindowManager
 - [Zasoby](release/resources.md) — Style/Theme, Anchor, SDLApp, GUIContext, parsery, logowanie
-- [C API](release/c_api.md) — referencja `sdl_gui.h` (200 funkcji)
+- [C API](release/c_api.md) — referencja `sdl_gui.h` (funkcje `sdlgui_*`)
 - [Pamięć i wydajność](release/performance.md) — koszt pamięci przy 100–50 000 widgetów, benchmarki
 
 ## Archiwum (`docs/archive/` — nieaktualne, tylko historyczne)
@@ -38,6 +38,7 @@ prawdy dla odbiorców biblioteki (nie mają dostępu do `src/`).
 ## Technical Documentation (aktualne)
 
 - [Plan dużego refaktoru](refactor_plan.md) — status prac strukturalnych (Event, Layout, Style, TextModel, Lifetime, Factory)
+- [Plan StyleRegistry](style_registry_plan.md) — globalne internowanie stylów: base/composed/local delta, 4 B na element, fazy wdrożenia
 - [CivLin — propozycje API i widgetów](civlin-port-proposals.md) — zmiany w sdl_gui ułatwiające port Civ1 (geometria, FormDialog, MenuList, hooki draw/event)
 
 ## Archiwum techniczne (`docs/archive/` — zrealizowane propozycje, tylko historyczne)
@@ -53,7 +54,7 @@ prawdy dla odbiorców biblioteki (nie mają dostępu do `src/`).
 | Directory | Description |
 |-----------|-------------|
 | `src/` | Library implementation (C++23) |
-| `src/composite/` | DialogBox, MessageBox, FileDialog |
+| `src/composite/` | DialogBox, MessageBox, FileDialog, ColorDialog, FormDialog, ModalDialog (baza) |
 | `examples/` | 70 example applications (00–69) + 16 w C (`examples/c/`) |
 | `tests/` | Unit tests (Catch2) |
 | `docs/` | Documentation (EN/PL) |

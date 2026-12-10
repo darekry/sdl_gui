@@ -28,6 +28,11 @@ Label* label = manager.create<Label>(10, 10, "Witaj, świecie!", 18);
 |--------|------|
 | `void setText(std::string_view text)` | Ustawia nową treść i przelicza rozmiar elementu |
 | `const std::string& getText() const` | Zwraca aktualną treść |
+| `void setAlignment(TextHAlign h, TextVAlign v)` | Wyrównanie tekstu wewnątrz elementu (`TextHAlign::{Left,Center,Right}`, `TextVAlign::{Top,Middle,Bottom}`); tylko `markDirty()` — bez auto-size |
+| `void setHAlign(TextHAlign h)` / `void setVAlign(TextVAlign v)` | Wyrównanie tylko poziome / tylko pionowe |
+| `TextHAlign getHAlign() const` / `TextVAlign getVAlign() const` | Bieżąca składowa wyrównania |
+| `void setFontSize(int font_size)` | Zmienia rozmiar fontu w trakcie działania (`-1` = dziedziczony z motywu) i przelicza auto-rozmiar |
+| `int getFontSize() const` | Bieżący rozmiar fontu (`-1` = motyw) |
 | `void setTextColor(ElementState state, SDL_Color color)` | Kolor tekstu per stan (dziedziczone z GUIElement) |
 | `void setPosition(int x, int y)` / `void setSize(int w, int h)` | Pozycja/rozmiar (dziedziczone; rozmiar zwykle nadpisze `setText`) |
 | `void setTooltip(const std::string& text)` | Tooltip (dziedziczone) |
@@ -101,5 +106,5 @@ int main(int, char**) {
 
 - Rozmiar labela wynika z tekstu — `setSize()` ma sens tylko wtedy, gdy tekst się nie zmienia lub gdy element ma anchor.
 - Tekst jest cache'owany jako tekstura i odświeżany tylko przy zmianie (treść/kolor/rozmiar fontu) — zmiana stylu przez bezpośrednią modyfikację `Style` wymaga `markDirty()`.
-- `font_size` podaje się tylko w konstruktorze; do zmiany rozmiaru fontu w trakcie działania utwórz nowy Label.
-- **Wiele linii**: znak `\n` w tekście łamie linię. Szerokość elementu to szerokość najszerszej linii, wysokość to liczba linii × wysokość fontu (`TTF_GetFontHeight`). Puste linie (`"\n\n"`) i wiodący/kończący `\n` liczą się jako linie; sekwencja `\r\n` jest traktowana jak pojedyncze złamanie. Każda linia rysowana jest w naturalnym rozmiarze, wyrównana do lewej krawędzi; tekst jednolinijkowy zachowuje dotychczasowe zachowanie (rozciągnięcie do rozmiaru elementu po ręcznym `setSize()`).
+- Rozmiar fontu zmienisz w trakcie działania przez `setFontSize(n)` (z ponownym przeliczeniem rozmiaru); `-1` przywraca rozmiar z motywu. `setAlignment`/`setHAlign`/`setVAlign` działają tylko dla ręcznie ustawionego rozmiaru (`setSize`) — label o rozmiarze automatycznym zajmuje dokładnie blok tekstu, więc nie ma w nim wolnej przestrzeni do wyrównania.
+- **Wiele linii**: znak `\n` w tekście łamie linię. Szerokość elementu to szerokość najszerszej linii, wysokość to liczba linii × wysokość fontu (`TTF_GetFontHeight`). Puste linie (`"\n\n"`) i wiodący/kończący `\n` liczą się jako linie; sekwencja `\r\n` jest traktowana jak pojedyncze złamanie. Każda linia rysowana jest w naturalnym rozmiarze i wyrównywana zgodnie z `setAlignment` wewnątrz elementu (przy automatycznym rozmiarze linie krótsze od elementu wyrównują się do lewej krawędzi bloku); tekst jednolinijkowy zachowuje dotychczasowe zachowanie (rozciągnięcie do rozmiaru elementu po ręcznym `setSize()`).

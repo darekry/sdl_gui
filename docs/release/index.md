@@ -27,8 +27,8 @@ bezpośrednio przez `SDL_Renderer`.
 | [core.md](core.md) | Fundamenty: `GUIElement`, `GUIManager`, wspólne typy |
 | [patterns.md](patterns.md) | Zalecane wzorce użycia i typowe pułapki |
 | [widgets/](widgets/) | Dokumentacja poszczególnych widgetów (np. [widgets/Button.md](widgets/Button.md), [widgets/Slider.md](widgets/Slider.md)) |
-| [composites.md](composites.md) | Gotowe okna dialogowe: `DialogBox`, `MessageBox`, `FileDialog` |
-| [managers.md](managers.md) | Menedżery: `GUIManager`, `TimerManager`, `AnimationManager`, `FontManager`, `TextureManager` |
+| [composites.md](composites.md) | Gotowe okna dialogowe: `DialogBox`, `MessageBox`, `FileDialog`, `ColorDialog`, `FormDialog` (baza `ModalDialog`) |
+| [managers.md](managers.md) | Menedżery: `GUIManager`, `TimerManager`, `AnimationManager`, `FontManager`, `TextureManager`, `ScreenManager`, `WindowManager` |
 | [resources.md](resources.md) | Zasoby: tekstury, fonty, animacje, asset embedded, typy pomocnicze |
 | [c_api.md](c_api.md) | API C (`sdl_gui.h`) — tworzenie kontekstu, widgety, animacje i timery z poziomu C |
 | [performance.md](performance.md) | Zmierzony koszt pamięci (do 50 000 widgetów) i wydajność zdarzeń, benchmarki |

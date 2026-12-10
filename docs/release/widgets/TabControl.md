@@ -28,6 +28,8 @@ TabControl* tabs = manager.create<TabControl>(10, 10, 500, 300, 32);
 | `Panel* addTab(std::string_view title, int width = 100, int height = -1)` | Dodaje zakładkę; `width` to szerokość jej przycisku, `height` — wysokość przycisku (`-1` = `tabButtonHeight` z konstruktora). Zwraca panel zawartości zakładki |
 | `void setActiveTab(Button* tabButton)` | Uaktywnia zakładkę na podstawie wskaźnika na jej przycisk |
 | `void setActiveTab(int index)` | Uaktywnia zakładkę po indeksie (0-based; błędny indeks jest ignorowany) |
+| `size_t getTabCount() const` | Liczba zakładek |
+| `Panel* getTabContent(size_t index)` | Panel treści zakładki o indeksie (lub `nullptr` poza zakresem); stabilne wskaźniki — wypełnianie treści po utworzeniu (parser layoutu, `WidgetFactory`) |
 
 Kliknięcie przycisku zakładki przełącza ją automatycznie — ręczne `setActiveTab` potrzebne jest tylko do sterowania z kodu.
 

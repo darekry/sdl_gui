@@ -88,12 +88,13 @@ Read the relevant file BEFORE using an API — signatures are 1:1 with the heade
 | `GUIElement` (position, styles, anchor, focus, deletion) and `GUIManager` (create, ElementRef, captureMouse) | `core.md` |
 | Patterns: call order, ElementRef, styles, anchors, dialogs, GPU | `patterns.md` |
 | A widget — e.g. Button, Slider, ListView, Canvas | `widgets/<Name>.md` (index: `widgets/README.md`) |
-| DialogBox, MessageBox, FileDialog | `composites.md` |
+| DialogBox, MessageBox, FileDialog, ColorDialog, FormDialog (`ModalDialog` base) | `composites.md` (+ `widgets/ColorDialog.md`, `widgets/FormDialog.md`) |
 | GUIManager, FontManager, TextureManager, TimerManager, AnimationManager, ScreenManager, WindowManager | `managers.md` |
 | Style/Theme/ThemePresets, Anchor, SDLApp, GUIContext, layout parsers (JSON/XML), logging, Easing | `resources.md` |
 | C API (`sdlgui_*`) | `c_api.md` |
+| Memory cost (~4 KB/widget) and event performance benchmarks | `performance.md` |
 
-In addition, the dev repo has examples in `examples/` (00–64, 65 files, numbered simple →
+In addition, the dev repo has examples in `examples/` (00–69, 70 files, numbered simple →
 complex, e.g. `37_screen_manager.cpp`, `43_gamepad_controller.cpp`,
 `29_resize.cpp`) — use them as reference; in target code use only `sdl_gui.hpp`.
 

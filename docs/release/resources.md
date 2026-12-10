@@ -148,24 +148,18 @@ Style btnStyle = theme.getStyle("Button", ElementState::Hover);
 ## Anchor
 
 System responsywnego pozycjonowania względem rodzica/okna. Każdy `GUIElement`
-ma anchor ustawiany przez `setAnchor(const Anchor&)`; przeliczany przez
-`applyAnchor()` podczas `handleResize()`.
+ma anchor ustawiany przez `setAnchor(const Anchor&)`; aranżacją zajmuje się
+`AnchorLayout::place()` wywoływany z LayoutPassu przy `handleResize()`.
 
 ```cpp
 struct Anchor {
-    float left = -1.0f;
-    float top = -1.0f;
-    float right = -1.0f;
-    float bottom = -1.0f;
+    HAnchor h = HAnchor::None;
+    VAnchor v = VAnchor::None;
+    int left = 0, top = 0, right = 0, bottom = 0;   // marginesy w px
 
-    bool hasLeft() const;          // left >= 0
-    bool hasTop() const;
-    bool hasRight() const;
-    bool hasBottom() const;
-    bool stretchesHorizontal() const;   // left i right ustawione
-    bool stretchesVertical() const;     // top i bottom ustawione
-    bool isStretched() const;
     bool hasAnyAnchor() const;
+    bool stretchesHorizontal() const;   // h == Stretch
+    bool stretchesVertical() const;     // v == Stretch
 };
 ```
 
@@ -208,6 +202,21 @@ Silnik layoutu: jeden pass Measure/Arrange (`ILayoutManager` —
 centruje etykietę, `Slider` przelicza track, `ScrollArea` ustawia
 viewport/slidery, `TabControl` układa zakładki, `DialogBox`/`FileDialog`
 pas przycisków (`StackLayout`).
+
+### Dock (dokowanie do krawędzi)
+
+Obok anchora element może deklarować dokowanie
+(`setDock(Dock::{Top,Bottom,Left,Right,Fill,None})`). Kontener instaluje
+`DockLayout(spacing, padLeft, padTop, padRight, padBottom)` przez
+`setLayoutManager(...)` i układa pasy w kolejności dzieci: `Top`/`Bottom`
+= pełna bieżąca szerokość + własna wysokość, `Left`/`Right` = pełna
+bieżąca wysokość + własna szerokość, `Fill` = reszta po poprzednikach
+(łańcuch — zwykle ostatni; kolejne dostają 0). `None` jest pomijany
+(anchor nadal działa), niewidoczne dzieci nie zjadają przestrzeni,
+a anchor dzieci dokowanych jest ignorowany. Parser layoutu: atrybut
+`dock="top|bottom|left|right|fill"` per węzeł, `layout="dock"` na
+kontenerze; C API: `sdlgui_element_set_dock` / `get_dock` /
+`set_dock_layout`.
 
 ### Użycie
 

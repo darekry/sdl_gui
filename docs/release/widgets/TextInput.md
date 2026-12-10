@@ -35,6 +35,8 @@ Metody własne (specyficzne dla TextInput):
 | `void setOnEnterPressed(const std::function<void(TextInput*)>& callback)` | Rejestruje callback wywoływany po naciśnięciu Enter |
 | `void setLocked(bool locked)` | Blokuje edycję (tryb tylko do odczytu) |
 | `bool isLocked() const` | Czy pole jest zablokowane |
+| `void setOnKey(OnKeyCallback callback)` | Hook klawisza: wołany na górze `handleSelf` dla `KEY_DOWN` (po guardzie locked/enabled/visible — zablokowane pole nigdy go nie osiąga); `true` konsumuje klawisz. Typ: `std::function<bool(const SDL_KeyboardEvent&)>` |
+| `void setCursorPos(size_t char_pos)` | Stawia kursor tekstowy na indeksie znaku (clampowane do długości treści) |
 
 Odziedziczone z `TextEditable` (w sygnaturze własnej TextInput **nie ma**
 słowa "selection" — to metody wspólne klasy bazowej):
@@ -47,6 +49,7 @@ słowa "selection" — to metody wspólne klasy bazowej):
 | `std::string getSelection() const` | Zaznaczony fragment |
 | `void clearSelection()` | Czyści zaznaczenie |
 | `void setSelection(size_t start, size_t end)` | Zaznacza zakres (indeksy w znakach UTF-8) |
+| `void setMaxLength(size_t)` / `void setCharFilter(...)` | Z `TextEditable`: limit długości (pisanie/paste/`setText`) i filtr znaków (pisanie/paste, `setText` omija) — patrz [TextEditable](TextEditable.md) |
 
 ## Callbacki / zdarzenia
 
@@ -77,7 +80,7 @@ int main(int, char**) {
 
         auto passInput = std::make_unique<TextInput>(manager, 20, 62, 380, 32);
 
-        auto status = std::make_unique<Label>(manager, 20, 104, 380, 30, "Podaj dane");
+        auto status = std::make_unique<Label>(manager, 20, 104, "Podaj dane");
         auto statusRef = manager.makeRef(status.get());
         auto nameRef = manager.makeRef(nameInput.get());
 

@@ -49,6 +49,9 @@ manager.addElement(std::move(input));
 | `virtual bool copyToClipboard()` / `cutToClipboard()` / `pasteFromClipboard()` | Operacje schowka (używane też przez menu kontekstowe) |
 | `virtual void selectAll()` | Zaznacza cały tekst |
 | `void setContextMenuEnabled(bool enabled)` | Włącza/wyłącza domyślne menu RMB |
+| `bool isContextMenuEnabled() const` | Czy domyślne menu RMB jest włączone |
+| `void setMaxLength(size_t max_length)` / `size_t getMaxLength() const` | Limit długości w znakach UTF-8 (`0` = bez limitu); egzekwowany przy pisaniu, wklejaniu i `setText` (obcięcie bezpieczne względem codepointów) |
+| `void setCharFilter(std::function<bool(unsigned)> filter)` / `bool hasCharFilter() const` | Filtr per codepoint dla pisania i wklejania (`false` odrzuca znak); `setText()` jest programowe i filtr omija |
 
 Dodatkowo klasa dziedziczy po `GUIElement` i w konstruktorze sama włącza
 `setCanGetKeyboardFocus(true)` — pole jest domyślnie osiągalne przez nawigację
@@ -78,7 +81,7 @@ int main(int, char**) {
         manager.setTheme(ThemePresets::createDarkTheme());
 
         auto input = std::make_unique<TextInput>(manager, 20, 20, 300, 32);
-        auto status = std::make_unique<Label>(manager, 20, 60, 400, 30, "Brak zaznaczenia");
+        auto status = std::make_unique<Label>(manager, 20, 60, "Brak zaznaczenia");
         auto ref = manager.makeRef(status.get());
 
         input->setText("Wpisz coś...");
@@ -126,5 +129,11 @@ int main(int, char**) {
   wycina, Ctrl+A zaznacza całość. Działa tylko przy fokusie klawiatury.
 - **Zaznaczenie myszą**: kliknięcie ustawia kursor, przeciąganie rozszerza
   zaznaczenie; Shift + strzałki zaznacza klawiaturą.
+- **Limit i filtr**: `setMaxLength(n)` przycina nadmiar przy pisaniu,
+  wklejaniu i `setText`; `setCharFilter` odrzuca znaki przy pisaniu
+  i wklejaniu, ale nie przy `setText` (ścieżka programowa musi móc ustawić
+  dowolną treść, np. sformatowaną liczbę). Hooki gestu menu
+  (`hasContextMenu()`/`requestContextMenu(x, y)`) woła `EventDispatcher`
+  przy RMB-down oraz Menu/Shift+F10 — nie wołaj ich ręcznie.
 - W callbackach po `std::move(widget)` nie odwołuj się do surowego wskaźnika —
   użyj `ElementRef` (jak w przykładzie).
