@@ -170,7 +170,7 @@ void Slider::setValue(int value) {
 void Slider::draw(SDL_Renderer* renderer) {
     Panel::draw(renderer);
     
-    const auto& style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
     
     // Drawing to the cache buffer, so positions are relative to (0,0)
     SDL_Color trackColor;

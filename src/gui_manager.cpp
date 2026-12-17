@@ -27,7 +27,8 @@ GUIManager::GUIManager(SDL_Renderer* renderer, Viewport viewport)
       m_focusManager(*this),
       m_renderer(renderer),
       m_textureManager(renderer),
-      m_theme(Theme::createDefaultTheme()) {
+      m_theme(Theme::createDefaultTheme()),
+      m_styleRegistry(m_theme) {
     if (!viewport.valid()) {
         throw std::invalid_argument("GUIManager requires a NonZero Viewport (width and height must be > 0)");
     }
@@ -212,6 +213,12 @@ void GUIManager::render() {
 }
 
 void GUIManager::cleanup() {
+    // Deferred style-delta releases land here, between event handling and
+    // rendering — the one point where no composed-style reference can be
+    // held. Runs even when nothing is marked for deletion: style setters
+    // queue releases without marking elements (per-frame restyles).
+    m_styleRegistry.collectGarbage();
+
     // Fast path: nothing was marked since the last cleanup. Focus/capture
     // handles are generational, so stale entries from clearChildren()/detach()
     // resolve to null without a full-tree walk.

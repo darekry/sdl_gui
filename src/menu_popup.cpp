@@ -94,7 +94,7 @@ void MenuPopup::refresh() {
         return;
     }
 
-    const Style normal = getComposedStyle(ElementState::Normal);
+    const Style& normal = getComposedStyleRef(ElementState::Normal);
     m_font = menu_render::loadFont(m_manager, normal);
     m_rowHeight = std::max(20, m_font.lineHeight + 8);
 
@@ -382,9 +382,9 @@ void MenuPopup::draw(SDL_Renderer* renderer) {
     drawBackgroundAndBorder(renderer);
     if (!m_items) return;
 
-    const Style normal = getComposedStyle(ElementState::Normal);
-    const Style hoverStyle = getComposedStyle(ElementState::Hover);
-    const Style disabledStyle = getComposedStyle(ElementState::Disabled);
+    const Style& normal = getComposedStyleRef(ElementState::Normal);
+    const Style& hoverStyle = getComposedStyleRef(ElementState::Hover);
+    const Style& disabledStyle = getComposedStyleRef(ElementState::Disabled);
 
     const SDL_Color normalText = normal.textColor.value_or(constants::kDefaultTextColor);
     const SDL_Color hoverText = hoverStyle.textColor.value_or(normalText);

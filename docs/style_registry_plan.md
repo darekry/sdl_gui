@@ -1,6 +1,6 @@
 # Plan wdrożenia: globalny rejestr stylów (`StyleRegistry`)
 
-**Status:** plan do zatwierdzenia
+**Status:** wdrożony (2026-12-10) — wszystkie fazy; `bench_mem` ~2,1 KB/widget, RSS @50 000 = 128 MB (cele z §8 przekroczone); suita 55/55
 **Data:** 2026-12-10
 **Zakres:** `src/gui.{hpp,cpp}`, `src/theme.{hpp,cpp}`, `src/gui_manager.{hpp,cpp}`, nowy `src/style_registry.{hpp,cpp}`, testy, bench, amalgamacja
 **Inspiracja:** `TextureManager` — 100 identycznych widgetów dzieli jedną teksturę; 100 widgetów o tym samym stylu ma dzielić jeden styl.

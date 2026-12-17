@@ -254,6 +254,10 @@ GUIElement::~GUIElement() {
     // Drop the cache ref while the manager's TextureManager is still alive
     // (GUIManager::~GUIManager clears m_elements in its body for this reason).
     releaseCachedRenderTexture();
+    if (m_styleDeltaId != kNoStyleDelta) {
+        m_manager.getStyleRegistry().releaseDelta(m_styleDeltaId);
+        m_styleDeltaId = kNoStyleDelta;
+    }
     m_manager.unregisterElement(this);
     if (tooltipTimerId != 0) {
         stopTimer(tooltipTimerId);
@@ -871,7 +875,7 @@ void GUIElement::renderFocusOverlay(SDL_Renderer* renderer) {
     // Obrys fokusu klawiatury dla elementów NIEROTOWANYCH: rysowany poza
     // cache'em, co klatkę, w osiach ekranu. Rotowane elementy używają
     // m_focusTexture blitowanej z tą samą rotacją (patrz render).
-    const Style& focusStyle = getComposedStyle(m_state);
+    const Style& focusStyle = getComposedStyleRef(m_state);
     const auto abs_pos = getAbsolutePosition();
     // Focus outline fades together with the widget (direct draw, outside the
     // cache, so the effective opacity is applied to the color here).
@@ -905,7 +909,7 @@ void GUIElement::rebuildFocusTexture(SDL_Renderer* renderer) {
         ScopedRenderTarget focusScope(renderer, focusTex.get());
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
         SDL_RenderClear(renderer);
-        const Style& focusStyle = getComposedStyle(m_state);
+        const Style& focusStyle = getComposedStyleRef(m_state);
         drawRoundedRectBorder(renderer, SDLRectToFRect(0, 0, m_width, m_height),
                               static_cast<float>(focusStyle.borderRadius.value_or(0)),
                               ColorToFColor(constants::kFocusOutlineColor), 1.0f);
@@ -1086,11 +1090,6 @@ void GUIElement::stopTimer(uint32_t timerId) {
 
 // --- New styling API implementation ---
 
-void GUIElement::invalidateResolvedCache() {
-    ++m_localStyleEpoch;
-    m_resolvedValid = {false, false, false, false};
-}
-
 void GUIElement::setState(ElementState newState) {
     if (m_state == newState) {
         return;
@@ -1099,92 +1098,67 @@ void GUIElement::setState(ElementState newState) {
     const auto oldState = m_state;
     m_state = newState;
 
-    if (getComposedStyle(oldState) != getComposedStyle(m_state)) {
+    // Interned references: identical composed styles are the same object,
+    // so the address check settles most comparisons without a deep compare.
+    const Style& oldStyle = getComposedStyleRef(oldState);
+    const Style& newStyle = getComposedStyleRef(m_state);
+    if (&oldStyle != &newStyle && oldStyle != newStyle) {
         LOG_DEBUG("Styles are different, marking dirty.");
         markDirty();
     }
 }
+
 void GUIElement::setStyle(ElementState state, Style style) {
-    m_localStyles[stateIndex(state)] = std::move(style);
-    invalidateResolvedCache();
+    // Replaces (does not merge) the local style of this state, as before.
+    editLocalStyle(state, [&style](Style& s) { s = std::move(style); });
+}
+
+void GUIElement::editLocalStyleImpl(ElementState state, const std::function<void(Style&)>& fn) {
+    auto& reg = m_manager.getStyleRegistry();
+    LocalStyleSet next = reg.copyDelta(m_styleDeltaId);
+    const size_t idx = stateIndex(state);
+    if (!next.has(idx)) {
+        next.states[idx] = Style{};
+        next.mask = static_cast<uint8_t>(next.mask | (1u << idx));
+    }
+    fn(next.states[idx]);
+    const StyleDeltaId newId = reg.internDelta(next);
+    if (newId != m_styleDeltaId) {
+        reg.releaseDelta(m_styleDeltaId);
+        m_styleDeltaId = newId;
+    } else {
+        reg.releaseDelta(newId);  // undo intern's extra ref
+    }
     markDirty();
 }
-Style GUIElement::getComposedStyle(ElementState state) const {
-    size_t idx = stateIndex(state);
-    const uint64_t themeEpoch = m_manager.getTheme().epoch();
-    if (m_resolvedValid[idx] && m_resolvedThemeEpoch == themeEpoch && m_resolvedLocalEpoch == m_localStyleEpoch) {
-        return m_resolvedCache[idx];
-    }
 
-    // Cache miss: merge once via the O(1) ComponentType path, then reuse.
-    const ComponentType typeId = getComponentTypeId();
-    Style result;
-    if (m_localStyles[idx].has_value()) {
-        result = *m_localStyles[idx];
-        result.mergeWith(m_manager.getTheme().getStyle(typeId, state));
-    } else {
-        size_t normalIdx = stateIndex(ElementState::Normal);
-        if (m_localStyles[normalIdx].has_value()) {
-            result = *m_localStyles[normalIdx];
-            result.mergeWith(m_manager.getTheme().getStyle(typeId, state));
-        } else {
-            result = m_manager.getTheme().getStyle(typeId, state);
-        }
-    }
-    m_resolvedCache[idx] = result;
-    m_resolvedValid[idx] = true;
-    m_resolvedThemeEpoch = themeEpoch;
-    m_resolvedLocalEpoch = m_localStyleEpoch;
-    return result;
+const Style& GUIElement::getComposedStyleRef(ElementState state) const {
+    return m_manager.getStyleRegistry().composed(getComponentTypeId(), state, m_styleDeltaId);
+}
+
+Style GUIElement::getComposedStyle(ElementState state) const {
+    return getComposedStyleRef(state);
 }
 
 void GUIElement::setBackgroundColor(ElementState state, SDL_Color color) {
-    size_t idx = stateIndex(state);
-    if (!m_localStyles[idx].has_value()) {
-        m_localStyles[idx] = Style();
-    }
-    m_localStyles[idx]->backgroundColor = color;
-    invalidateResolvedCache();
-    markDirty();
+    editLocalStyle(state, [color](Style& s) { s.backgroundColor = color; });
 }
 
 void GUIElement::setTextColor(ElementState state, SDL_Color color) {
-    size_t idx = stateIndex(state);
-    if (!m_localStyles[idx].has_value()) {
-        m_localStyles[idx] = Style();
-    }
-    m_localStyles[idx]->textColor = color;
-    invalidateResolvedCache();
-    markDirty();
+    editLocalStyle(state, [color](Style& s) { s.textColor = color; });
 }
 
 void GUIElement::setTexture(ElementState state, SharedTexture texture) {
-    size_t idx = stateIndex(state);
-    if (!m_localStyles[idx].has_value()) {
-        m_localStyles[idx] = Style();
-    }
-    m_localStyles[idx]->texture = std::move(texture);
-    invalidateResolvedCache();
-    markDirty();
+    editLocalStyle(state, [&texture](Style& s) { s.texture = std::move(texture); });
 }
 void GUIElement::setBorder(ElementState state, SDL_Color color, int width) {
-    size_t idx = stateIndex(state);
-    if (!m_localStyles[idx].has_value()) {
-        m_localStyles[idx] = Style();
-    }
-    m_localStyles[idx]->borderColor = color;
-    m_localStyles[idx]->borderWidth = width;
-    invalidateResolvedCache();
-    markDirty();
+    editLocalStyle(state, [color, width](Style& s) {
+        s.borderColor = color;
+        s.borderWidth = width;
+    });
 }
 void GUIElement::setBorderRadius(ElementState state, int radius) {
-    size_t idx = stateIndex(state);
-    if (!m_localStyles[idx].has_value()) {
-        m_localStyles[idx] = Style();
-    }
-    m_localStyles[idx]->borderRadius = radius;
-    invalidateResolvedCache();
-    markDirty();
+    editLocalStyle(state, [radius](Style& s) { s.borderRadius = radius; });
 }
 
 void applyBevelToStyle(Style& style, BevelType type) {
@@ -1202,33 +1176,15 @@ void applyBevelToStyle(Style& style, BevelType type) {
 }
 
 void GUIElement::setBevel(ElementState state, BevelType type) {
-    size_t idx = stateIndex(state);
-    if (!m_localStyles[idx].has_value()) {
-        m_localStyles[idx] = Style();
-    }
-    applyBevelToStyle(*m_localStyles[idx], type);
-    invalidateResolvedCache();
-    markDirty();
+    editLocalStyle(state, [type](Style& s) { applyBevelToStyle(s, type); });
 }
 
 void GUIElement::setThumbColor(ElementState state, SDL_Color color) {
-    size_t idx = stateIndex(state);
-    if (!m_localStyles[idx].has_value()) {
-        m_localStyles[idx] = Style();
-    }
-    m_localStyles[idx]->thumbColor = color;
-    invalidateResolvedCache();
-    markDirty();
+    editLocalStyle(state, [color](Style& s) { s.thumbColor = color; });
 }
 
 void GUIElement::setFillColor(ElementState state, SDL_Color color) {
-    size_t idx = stateIndex(state);
-    if (!m_localStyles[idx].has_value()) {
-        m_localStyles[idx] = Style();
-    }
-    m_localStyles[idx]->fillColor = color;
-    invalidateResolvedCache();
-    markDirty();
+    editLocalStyle(state, [color](Style& s) { s.fillColor = color; });
 }
 
 void GUIElement::setOpacity(float opacity) {
@@ -1334,7 +1290,7 @@ void drawStyleBevel(SDL_Renderer* renderer, SDL_Rect rect, const Style& style) {
 }
 
 void GUIElement::drawBackgroundAndBorder(SDL_Renderer* renderer) {
-    const Style style = getComposedStyle(m_state);
+    const Style& style = getComposedStyleRef(m_state);
     int radius = style.borderRadius.value_or(0);
     SDL_FRect frect = SDLRectToFRect(0, 0, m_width, m_height);
     float fradius = static_cast<float>(radius);
@@ -1382,14 +1338,6 @@ uint64_t GUIElement::buildRenderCacheKey() const {
         h ^= v;
         h *= 1099511628211ULL;
     };
-    auto mixColor = [&mix](const std::optional<SDL_Color>& c) {
-        mix(c.has_value() ? 1ULL : 0ULL);
-        if (c) {
-            const SDL_Color& v = *c;
-            mix((static_cast<uint64_t>(v.r) << 24) | (static_cast<uint64_t>(v.g) << 16) |
-                (static_cast<uint64_t>(v.b) << 8) | static_cast<uint64_t>(v.a));
-        }
-    };
 
     // Interned type ID: O(1), no string hashing. Identical widgets share
     // the same key prefix and thus the same global cache entry (1 texture).
@@ -1398,36 +1346,10 @@ uint64_t GUIElement::buildRenderCacheKey() const {
     mix(static_cast<uint64_t>(m_height));
     mix(static_cast<uint64_t>(m_state));
 
-    const Style st = getComposedStyle(m_state);
-    mixColor(st.backgroundColor);
-    mixColor(st.textColor);
-    mix(st.texture.has_value() ? 1ULL : 0ULL);
-    if (st.texture) {
-        mix(reinterpret_cast<uint64_t>(st.texture->get()));
-    }
-    mixColor(st.borderColor);
-    mix(st.borderWidth.has_value() ? 1ULL : 0ULL);
-    if (st.borderWidth) {
-        mix(static_cast<uint64_t>(*st.borderWidth));
-    }
-    mixColor(st.borderColorOuterTopLeft);
-    mixColor(st.borderColorOuterBottomRight);
-    mixColor(st.borderColorInnerTopLeft);
-    mixColor(st.borderColorInnerBottomRight);
-    mix(st.borderRadius.has_value() ? 1ULL : 0ULL);
-    if (st.borderRadius) {
-        mix(static_cast<uint64_t>(*st.borderRadius));
-    }
-    mix(st.fontSize.has_value() ? 1ULL : 0ULL);
-    if (st.fontSize) {
-        mix(static_cast<uint64_t>(*st.fontSize));
-    }
-    mix(st.fontName.has_value() ? 1ULL : 0ULL);
-    if (st.fontName) {
-        mix(std::hash<std::string_view>{}(*st.fontName));
-    }
-    mixColor(st.thumbColor);
-    mixColor(st.fillColor);
+    // The composed style's hash is precomputed by the registry when the
+    // interned entry is created (same fields/mixing as the inline version
+    // this replaced) — no Style copy, no per-field hashing per key build.
+    mix(m_manager.getStyleRegistry().composedHash(getComponentTypeId(), m_state, m_styleDeltaId));
 
     mix(getRenderCacheKeySuffix());
     return h;

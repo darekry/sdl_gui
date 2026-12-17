@@ -64,7 +64,7 @@ ComponentType ProgressBar::getComponentTypeId() const {
 void ProgressBar::draw(SDL_Renderer* renderer) {
     Panel::draw(renderer);
 
-    const auto& style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
 
     float ratio = normalizedValue();
 

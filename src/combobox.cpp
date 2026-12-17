@@ -54,7 +54,7 @@ bool ComboBox::handleSelf(const SDL_Event& event) {
 
 void ComboBox::draw(SDL_Renderer* renderer) {
     drawBackgroundAndBorder(renderer);
-    auto style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
 
     // 2. Draw selected text
     if (m_selected_index != -1 && !m_options.empty()) {

@@ -36,13 +36,13 @@ Pomiar z builda release, jedna wyrenderowana klatka, headless SDL i deterministy
 | Komponenty | RSS procesu | Widgety | Na widget |
 |-----------:|------------:|--------:|----------:|
 | 100        | 15 MB       | 1 MB    | —         |
-| 1 000      | 21 MB       | 4 MB    | ~4,3 KB   |
-| 5 000      | 40 MB       | 20 MB   | ~4,2 KB   |
-| 10 000     | 63 MB       | 41 MB   | ~4,2 KB   |
-| 20 000     | 102 MB      | 82 MB   | ~4,2 KB   |
-| 50 000     | 229 MB      | 206 MB  | ~4,2 KB   |
+| 1 000      | 19 MB       | 3 MB    | ~2,7 KB   |
+| 5 000      | 30 MB       | 10 MB   | ~2,1 KB   |
+| 10 000     | 43 MB       | 20 MB   | ~2,1 KB   |
+| 20 000     | 61 MB       | 41 MB   | ~2,1 KB   |
+| 50 000     | 128 MB      | 104 MB  | ~2,1 KB   |
 
-Koszt obiektów jest liniowy i wynosi około **4 KB na widget**. Renderowanie dokłada cache'owane tekstury dla widgetów, które są faktycznie widoczne — dlatego proces z 50 000 widgetów zajmuje 229 MB, a nie 206 MB samych obiektów. Baza procesu (~9 MB) to SDL3, domyślny font i renderer.
+Koszt obiektów jest liniowy i wynosi około **2 KB na widget** — style są internowane we współdzielonym rejestrze (jeden 4-bajtowy identyfikator delty na element zamiast ~1,1 KB buforów stylów na widget), więc 100 identycznych widgetów dzieli jeden lokalny styl, tak jak jedną teksturę z cache'a. Renderowanie dokłada cache'owane tekstury dla widgetów, które są faktycznie widoczne — dlatego proces z 50 000 widgetów zajmuje 128 MB, a nie 104 MB samych obiektów. Baza procesu (~9 MB) to SDL3, domyślny font i renderer.
 
 Powtórz pomiar:
 

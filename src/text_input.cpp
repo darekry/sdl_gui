@@ -46,7 +46,7 @@ bool TextInput::isLocked() const {
 }
 
 void TextInput::updateTextOffset() {
-    const auto& style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
     auto font = m_manager.getFontManager().loadFont(
         style.fontName.value_or(constants::kDefaultFontPath),
         style.fontSize.value_or(16));
@@ -90,7 +90,7 @@ void TextInput::refreshTextTexture() {
 
     if (m_text.empty()) return;
 
-    const auto& style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
     if (!style.textColor) return;
 
     auto font = m_manager.getFontManager().loadFont(
@@ -125,7 +125,7 @@ void TextInput::draw(SDL_Renderer* renderer) {
 void TextInput::renderOverlay(SDL_Renderer* renderer) {
     if (!hasKeyboardFocus()) return;
     
-    const auto& style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
     if (!style.textColor) return;
 
     auto font = m_manager.getFontManager().loadFont(
@@ -235,7 +235,7 @@ bool TextInput::handleSelf(const SDL_Event& e) {
         contains(e.button.x, e.button.y)) {
         m_manager.requestFocus(this);
 
-        const auto& style = getComposedStyle(m_state);
+        const auto& style = getComposedStyleRef(m_state);
         auto font = m_manager.getFontManager().loadFont(
             style.fontName.value_or(constants::kDefaultFontPath),
             style.fontSize.value_or(16));
@@ -380,7 +380,7 @@ bool TextInput::onDragMove(int x, int y) {
         return false;
     }
 
-    const auto& style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
     auto font = m_manager.getFontManager().loadFont(
         style.fontName.value_or(constants::kDefaultFontPath),
         style.fontSize.value_or(16));

@@ -118,7 +118,7 @@ int MenuList::nextSelectable(int from, int direction) const {
 }
 
 menu_render::Font MenuList::rowFont() const {
-    return menu_render::loadFont(m_manager, getComposedStyle(ElementState::Normal));
+    return menu_render::loadFont(m_manager, getComposedStyleRef(ElementState::Normal));
 }
 
 SDL_Rect MenuList::itemRect(size_t index) const {
@@ -286,7 +286,7 @@ void MenuList::drawDirect(SDL_Renderer* renderer) {
     // Direct rendering happens in window coordinates: translate the local
     // layout by the element's absolute position.
     const SDL_Point abs = getAbsolutePosition();
-    const Style chrome = getComposedStyle(m_state);
+    const Style& chrome = getComposedStyleRef(m_state);
     const SDL_FRect bg = SDLRectToFRect(abs.x, abs.y, m_width, m_height);
     if (chrome.backgroundColor && chrome.backgroundColor->a > 0) {
         drawRoundedFilledRect(renderer, bg,
@@ -302,9 +302,9 @@ void MenuList::drawDirect(SDL_Renderer* renderer) {
         m_leaseFont = font.handle.get();
     }
     const int rowHeight = std::max(20, font.lineHeight + 8);
-    const Style normal = getComposedStyle(ElementState::Normal);
+    const Style& normal = getComposedStyleRef(ElementState::Normal);
     const SDL_Color textColor = normal.textColor.value_or(constants::kDefaultTextColor);
-    const Style hover = getComposedStyle(ElementState::Hover);
+    const Style& hover = getComposedStyleRef(ElementState::Hover);
     const SDL_Color selectedBg = hover.backgroundColor.value_or(constants::kWin95Navy);
     const SDL_Color selectedText = hover.textColor.value_or(SDL_Color{255, 255, 255, 255});
     const SDL_Color disabledText = SDL_Color{128, 128, 128, 255};

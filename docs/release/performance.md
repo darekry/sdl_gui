@@ -14,17 +14,24 @@ oraz `Panel` z zagnieżdżonym `Label`.
 | Komponenty | RSS procesu | Z tego widgety | KB / widget |
 |-----------:|------------:|---------------:|------------:|
 | 100        | 15 MB       | 1 MB           | —           |
-| 1 000      | 21 MB       | 4 MB           | ~4,3 KB     |
-| 5 000      | 40 MB       | 20 MB          | ~4,2 KB     |
-| 10 000     | 63 MB       | 41 MB          | ~4,2 KB     |
-| 20 000     | 102 MB      | 82 MB          | ~4,2 KB     |
-| 50 000     | 229 MB      | 206 MB         | ~4,2 KB     |
+| 1 000      | 19 MB       | 3 MB           | ~2,7 KB     |
+| 5 000      | 30 MB       | 10 MB          | ~2,1 KB     |
+| 10 000     | 43 MB       | 20 MB          | ~2,1 KB     |
+| 20 000     | 61 MB       | 41 MB          | ~2,1 KB     |
+| 50 000     | 128 MB      | 104 MB         | ~2,1 KB     |
 
 RSS procesu zawiera runtime SDL3, font i tekstury domyślne (baza ~9–13 MB
 w zależności od tego, ile poprzednich scenek przetworzył alokator). Wiersz
 z 100 widgetami obejmuje stały narzut managera, dlatego `KB / widget` jest
-tam niemiarodajne — od 1 000 wzwyż koszt ustala się na **~4 KB na widget**
+tam niemiarodajne — od 1 000 wzwyż koszt ustala się na **~2 KB na widget**
 i pozostaje liniowy, bez progu, w którym nagle zaczyna brakować pamięci.
+
+Od 2026-12-10 style nie zajmują już miejsca w elementach: lokalne
+nadpisania i skomponowane style są internowane w globalnym
+`StyleRegistry` współdzielonym przez `GUIManager` (jeden 4-bajtowy
+`StyleDeltaId` na element zamiast ~1120 B buforów). 100 identycznych
+widgetów dzieli jedną deltę i jeden skomponowany styl — tak jak tekstury
+w render cache. Koszt na widget spadł z ~4,2 KB do ~2,1 KB.
 
 Reprodukcja:
 

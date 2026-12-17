@@ -82,7 +82,7 @@ ComponentType RadioButton::getComponentTypeId() const {
     return ComponentType::RadioButton;
 }
 void RadioButton::draw(SDL_Renderer* renderer) {
-    const auto& style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
 
     if (style.backgroundColor) {
         const auto& c = style.backgroundColor.value();

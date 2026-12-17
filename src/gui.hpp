@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 #include "animation_manager.hpp"
 #include "style.hpp"
+#include "style_registry.hpp"
 #include "anchor.hpp"
 #include "constants.hpp"
 #include "component_type.hpp"
@@ -211,6 +212,13 @@ public:
     void setThumbColor(ElementState state, SDL_Color color);
     void setFillColor(ElementState state, SDL_Color color);
     Style getComposedStyle(ElementState state) const;
+    // Hot path: the composed style by reference, no copy. The reference is
+    // valid until the manager's next StyleRegistry::collectGarbage(), a
+    // theme change, or this element's destruction — do not store it across
+    // frames; copy the Style if it must outlive the current call.
+    const Style& getComposedStyleRef(ElementState state) const;
+    // Interned local-style delta held by this element (0 = theme only).
+    [[nodiscard]] StyleDeltaId getStyleDeltaId() const { return m_styleDeltaId; }
     // Interned widget type ID. Each widget overrides it; the string name
     // exists only at the outer boundary (layout files, C-API) via
     // componentTypeFromString/componentTypeToString.
@@ -376,20 +384,25 @@ protected:
         // co treść. Istnieje tylko dla rotowanych; nierotowane rysują obrys
         // bezpośrednio (renderFocusOverlay). Odbudowa w renderToCache().
         SharedTexture m_focusTexture;
-        std::array<std::optional<Style>, 4> m_localStyles;
-        // Resolved-style cache (StyleResolver phase 1): merged
-        // local+theme+default per state, valid while theme epoch and
-        // local epoch are unchanged. Makes repeated draw()/cache-key
-        // builds O(1) instead of map+merge per call.
-        mutable std::array<Style, 4> m_resolvedCache{};
-        mutable std::array<bool, 4> m_resolvedValid{false, false, false, false};
-        mutable uint64_t m_resolvedThemeEpoch = 0;
-        uint64_t m_localStyleEpoch = 1;
-        mutable uint64_t m_resolvedLocalEpoch = 0;
-        void invalidateResolvedCache();
+        // Local style overrides are interned in the manager's
+        // StyleRegistry; the element keeps one 4-byte delta id
+        // (kNoStyleDelta = theme only). This replaced the per-element
+        // 4x optional<Style> + 4x resolved Style buffers (~1120 B/widget).
+        StyleDeltaId m_styleDeltaId = kNoStyleDelta;
         static constexpr size_t stateIndex(ElementState state) {
             return static_cast<size_t>(state);
         }
+        // COW edit of one state's local override: copy the current delta,
+        // apply fn to the state's slot (creating it empty when absent),
+        // re-intern, swap ids. Identical results re-intern to the same id,
+        // so repeated identical setters allocate nothing new. The work
+        // lives in editLocalStyleImpl (gui.cpp): GUIManager is incomplete
+        // here, so a template body cannot call getStyleRegistry() directly.
+        template <typename Fn>
+        void editLocalStyle(ElementState state, Fn&& fn) {
+            editLocalStyleImpl(state, [&fn](Style& s) { fn(s); });
+        }
+        void editLocalStyleImpl(ElementState state, const std::function<void(Style&)>& fn);
         ElementState m_state = ElementState::Normal;
     // Blit-time opacity multiplier, see setOpacity(). Not part of the render
     // cache key (never baked into pixels).

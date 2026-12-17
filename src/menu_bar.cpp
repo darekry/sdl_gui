@@ -22,7 +22,7 @@ char keyToMnemonic(SDL_Keycode key) {
 MenuBar::MenuBar(GUIManager& manager, int x, int y, int width, int height)
     : GUIElement(manager, x, y, width, height > 0 ? height : 1) {
     setCanGetKeyboardFocus(true);
-    m_font = menu_render::loadFont(m_manager, getComposedStyle(ElementState::Normal));
+    m_font = menu_render::loadFont(m_manager, getComposedStyleRef(ElementState::Normal));
     if (height <= 0) {
         m_height = m_font.lineHeight + 8;
     }
@@ -187,7 +187,7 @@ MenuPopup* MenuBar::createPopup(MenuItem* owner) {
 }
 
 void MenuBar::measureTitles() {
-    m_font = menu_render::loadFont(m_manager, getComposedStyle(ElementState::Normal));
+    m_font = menu_render::loadFont(m_manager, getComposedStyleRef(ElementState::Normal));
     if (m_font.handle.get() != m_titleLeaseFont) {
         // Theme/font switch: old leases were rasterized with another face.
         m_titleLeases.clear();
@@ -656,8 +656,8 @@ void MenuBar::layoutChildren() {
 void MenuBar::draw(SDL_Renderer* renderer) {
     drawBackgroundAndBorder(renderer);
 
-    const Style normal = getComposedStyle(ElementState::Normal);
-    const Style hover = getComposedStyle(ElementState::Hover);
+    const Style& normal = getComposedStyleRef(ElementState::Normal);
+    const Style& hover = getComposedStyleRef(ElementState::Hover);
     const SDL_Color normalText = normal.textColor.value_or(constants::kDefaultTextColor);
     const SDL_Color hoverText = hover.textColor.value_or(normalText);
     const SDL_Color hoverBackground = hover.backgroundColor.value_or(constants::kWin95Navy);

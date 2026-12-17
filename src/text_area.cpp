@@ -560,7 +560,7 @@ void TextArea::renderOverlay(SDL_Renderer* renderer) {
 
     auto cursorRect = SDL_Rect{abs_pos.x + 2 + x + m_text_offset_x, abs_pos.y + 2 + y, 2, line_height};
 
-    const auto style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
     SDL_Color color = style.textColor.value_or(constants::kDefaultTextColor);
     SetDrawColor(renderer, color);
     RenderFillRect(renderer, cursorRect);
@@ -747,7 +747,7 @@ void TextArea::refreshTextures() {
         return;
     }
 
-    const auto style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
     SDL_Color color = style.textColor.value_or(constants::kDefaultTextColor);
 
     for (const auto& line : m_lines) {

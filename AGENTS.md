@@ -34,7 +34,7 @@ SDL GUI to lekka biblioteka GUI oparta na SDL3. Cel: ułatwić tworzenie narzęd
 | **Ekrany/okna** | ScreenManager (gry), WindowManager (wiele okien systemowych) |
 | **Zasoby** | TextureManager, FontManager, TimerManager, AnimationManager |
 | **Parsery** | JsonParser, SGMLParser, LayoutParser — definicja GUI z JSON/XML |
-| **Style** | Style + Theme — tablica `[ComponentType][stan]` (`array<optional<Style>, 4>`) per typ per stan (Normal/Hovered/Pressed/Disabled) |
+| **Style** | Style + Theme — tablica `[ComponentType][stan]` (`array<optional<Style>, 4>`) per typ per stan (Normal/Hovered/Pressed/Disabled); internowany `StyleRegistry` per GUIManager (base/composed/delta, GC w `cleanup()`, monotoniczny epoch motywu) — element trzyma tylko 4-bajtowy `StyleDeltaId`, hot path przez `getComposedStyleRef()` (ref ważny do GC/zmiany motywu) |
 | **Layout** | Viewport (NonZero w ctorze GUIManagera) + Anchor (`HAnchor`/`VAnchor` enum + marginesy px) + Dock (`Dock` enum) + LayoutPass Measure/Arrange (`ILayoutManager`: `AnchorLayout` domyślny, `StackLayout`, `DockLayout`; `layoutChildren()` per widget) |
 
 ### Źródła
@@ -44,7 +44,7 @@ src/           — implementacja (C++23, moduły)
 src/composite/ — gotowe dialogi
 src/editor/    — edytor wizualny GUI
 examples/      — 70 przykładów (00–69); examples/c/ — 16 przykładów C
-tests/         — 54 binarki testowe w runnerze (Catch2; + pomocniczy test_zz_bisect.cpp)
+tests/         — 55 binarek testowych w runnerze (Catch2; + pomocniczy test_zz_bisect.cpp)
 docs/          — release/ (kanon end-user → dist/docs/), refactor_plan.md, archive/ (nieaktualne)
 skills/sdl-gui/ — skill agenta (SKILL.md + references/); `./nob release` kopiuje do dist/skills/
 lib/           — Catch2 amalgamated, tinyxml2
@@ -277,7 +277,7 @@ Zasoby muszą być dostępne przez `pkg-config sdl3 sdl3-image sdl3-ttf`. `PKG_C
 - **Widgety testowane (24)**: Button, Checkbox, ComboBox, Canvas, ContextMenu, MenuBar, Label, ListView, Panel, RadioButton, RadioGroup, Slider, RangeSlider, StringGrid, TabControl, TextArea, TextInput, AnimatedImage, Cursor, ArcContainer, ProgressBar, ScrollArea, WorldView, ShaderPanel (CPU)
 - **Composite (2)**: ModalDialog, ColorDialog
 - **Menedżery (4)**: FontManager, TextureManager, TimerManager, AnimationManager
-- **Systemy (11)**: GUIElement, GUIManager, Theme, Easing, UTF8, Anchor (enum H/V + marginesy px, presety, Viewport NonZero, LayoutPass, StackLayout, DockLayout), Style, TextEditable (bazowa klasa przez podklasę testową), RenderCache, RenderPixel (pikselowa walidacja renderowania), Performance
+- **Systemy (12)**: GUIElement, GUIManager, Theme, StyleRegistry, Easing, UTF8, Anchor (enum H/V + marginesy px, presety, Viewport NonZero, LayoutPass, StackLayout, DockLayout), Style, TextEditable (bazowa klasa przez podklasę testową), RenderCache, RenderPixel (pikselowa walidacja renderowania), Performance
 - **Layout/helpery/lifetime (3)**: DockLayout (+fixture'y JSON/XML), UI helpers (`ui_helpers`), Lifetime (SlotMap/Handle + WidgetFactory + diff edytora)
 - **Screen/Window (2)**: ScreenManager, WindowManager
 - **Parsery (3)**: JsonParser, SGMLParser, LayoutParser (fixture'y w `tests/data/` — `layout.json`, `layout.xml`, `widgets.json`, `win95_bevel.json/xml`, `bad.*`)
@@ -338,6 +338,11 @@ Uruchom: `./nob test`
   (>10 wpisów), przenieś najstarsze do osobnego pliku CHANGELOG.md.
   ═══════════════════════════════════════════════════════════════════
 -->
+
+### StyleRegistry — internowane style, `GUIElement` bez buforów stylów (2026-12-10)
+- **Co**: wdrożony `docs/style_registry_plan.md`. Nowy `src/style_registry.{hpp,cpp}`: per-`GUIManager` rejestr — base (`Theme::getStyle` pre-mergowany z defaultem, przebudowywany przy zmianie epocha), internowane delty lokalnych override'ów (`LocalStyleSet`, refcount + odroczone zwolnienie, GC w `GUIManager::cleanup()`), internowane composed (`(type,state,delta)` z gotowym hashem). `GUIElement` stracił `m_localStyles` + `m_resolvedCache` (~1120 B) na rzecz 4-bajtowego `StyleDeltaId`; settery idą przez COW `editLocalStyle` (impl w `gui.cpp` — `GUIManager` jest niekompletny w `gui.hpp`); `getComposedStyleRef()` to hot path (kontrakt: ref ważny do GC/zmiany motywu), `getComposedStyle()` zostaje kompatybilnie. `buildRenderCacheKey()` używa `composedHash()` zamiast kopiować `Style` i hashować 15 pól; `setState` porównuje referencje. `Theme::epoch()` jest globalnie monotoniczny (nowa wartość także przy copy/move — `setTheme` i mutacja przez `getTheme()` wykrywane niezawodnie).
+- **Efekt**: `xvfb-run -a env SDL_AUDIODRIVER=dummy ./nob test` → **55/55** (nowy `tests/test_style_registry.cpp`: epoch, internowanie/GC/hashe w izolacji + integracja — 100 paneli = 1 delta i 1 composed, `sizeof(GUIElement) < 1024`); `./nob examples` 69/69; `./nob release` zielone (rejestr w amalgamacji `dist/sdl_gui.hpp`, C API bez zmian). `bench_mem` (release): **~2,1 KB/widget** (było ~4,2), RSS @50 000 **128 MB** (było 229). ASan leak-check (`detect_leaks=1`) czysto dla `test_style_registry` i `test_sdl_gui_c_api`.
+- Zmienione pliki: src/style_registry.{hpp,cpp} (nowe), src/gui.{hpp,cpp}, src/gui_manager.{hpp,cpp}, src/theme.{hpp,cpp}, src/{label,slider,checkbox,radio_button,progress_bar,range_slider,text_input,text_area,combobox,string_grid,menu_bar,menu_popup,menu_list,composite/form_dialog}.cpp (hot path na `getComposedStyleRef`), nob.c, nob_win.c, tests/test_style_registry.cpp (nowy), docs/release/performance.md, readme.md, README.pl.md, AGENTS.md
 
 ### Porządek AGENTS.md — archiwizacja changelog (2026-12-10)
 - **Co**: 13 najstarszych wpisów (2026-10-17 … 2026-09-07) przeniesiono z AGENTS.md do `CHANGELOG.md` (zachowana kolejność malejąca); w AGENTS.md zostaje 8 poprzednich wpisów. Skrócone sekcje Embedded Assets i Hover performance. Poprawione nieaktualne liczby w stanie bieżącym (70 przykładów 00–69 + 16 C, 54 binarki testowe, widgety 27 + FormDialog w composite) i błędny przykład `Label(manager,x,y,w,h,…)` w sekcji ElementRef.

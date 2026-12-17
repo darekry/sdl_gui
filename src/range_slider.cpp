@@ -229,7 +229,7 @@ void RangeSlider::setUpperValue(int value) {
 void RangeSlider::draw(SDL_Renderer* renderer) {
     Panel::draw(renderer);
 
-    const auto& style = getComposedStyle(m_state);
+    const auto& style = getComposedStyleRef(m_state);
 
     SDL_Color trackColor;
     if (style.backgroundColor) {

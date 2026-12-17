@@ -82,7 +82,7 @@ void Checkbox::draw(SDL_Renderer* renderer) {
     drawBackgroundAndBorder(renderer);
 
     if (m_isChecked) {
-        const auto& style = getComposedStyle(m_state);
+        const auto& style = getComposedStyleRef(m_state);
         if (style.textColor) {
             const auto& c = style.textColor.value();
             SetDrawColor(renderer, c);

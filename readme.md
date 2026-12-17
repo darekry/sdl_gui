@@ -36,13 +36,13 @@ Measured from a release build with one rendered frame, headless SDL driver, and 
 | Components | Process RSS | GUI widgets | Per widget |
 |-----------:|------------:|------------:|-----------:|
 | 100        | 15 MB       | 1 MB        | —          |
-| 1,000      | 21 MB       | 4 MB        | ~4.3 KB    |
-| 5,000      | 40 MB       | 20 MB       | ~4.2 KB    |
-| 10,000     | 63 MB       | 41 MB       | ~4.2 KB    |
-| 20,000     | 102 MB      | 82 MB       | ~4.2 KB    |
-| 50,000     | 229 MB      | 206 MB      | ~4.2 KB    |
+| 1,000      | 19 MB       | 3 MB        | ~2.7 KB    |
+| 5,000      | 30 MB       | 10 MB       | ~2.1 KB    |
+| 10,000     | 43 MB       | 20 MB       | ~2.1 KB    |
+| 20,000     | 61 MB       | 41 MB       | ~2.1 KB    |
+| 50,000     | 128 MB      | 104 MB      | ~2.1 KB    |
 
-The object cost is linear at roughly **4 KB per widget**. Rendering adds cached textures for the widgets that are actually visible, which is why the 50,000-widget process is 229 MB rather than 206 MB of objects alone. The process baseline (~9 MB) is SDL3, the default font and the renderer.
+The object cost is linear at roughly **2 KB per widget** — styles are interned in a shared registry (one 4-byte delta id per element instead of ~1.1 KB of per-widget style buffers), so 100 identical widgets share one local style, just like they share one cached texture. Rendering adds cached textures for the widgets that are actually visible, which is why the 50,000-widget process is 128 MB rather than 104 MB of objects alone. The process baseline (~9 MB) is SDL3, the default font and the renderer.
 
 Reproduce it yourself:
 

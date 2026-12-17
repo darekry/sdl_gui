@@ -7,6 +7,7 @@
 #include "texture_manager.hpp"
 #include "timer_manager.hpp"
 #include "theme.hpp"
+#include "style_registry.hpp"
 #include "animation_manager.hpp"
 #include "cursor.hpp"
 #include "element_handle.hpp"
@@ -130,6 +131,12 @@ public:
 
     void setTheme(Theme theme);
     Theme& getTheme();
+
+    // Global interned style registry (see style_registry.hpp). Declared
+    // after m_theme (holds a reference to it) and kept alive across
+    // ~GUIManager's m_elements.clear() so ~GUIElement can release deltas.
+    StyleRegistry& getStyleRegistry() { return m_styleRegistry; }
+    const StyleRegistry& getStyleRegistry() const { return m_styleRegistry; }
 
     // Global menu bar: receives Alt/F10/mnemonics/shortcuts before focused
     // widgets (standard Win32 accelerator order). The first MenuBar added to
@@ -283,7 +290,10 @@ private:
     std::unique_ptr<AnimationManager> animation_manager;
 
     Theme m_theme;
-    
+    // After m_theme: constructed with a Theme& to it. ~GUIManager clears
+    // m_elements in its body, so every ~GUIElement still finds this alive.
+    StyleRegistry m_styleRegistry;
+
     void collectFocusableElements(std::vector<GUIElement*>& out) const;
     // Rebuild overlay views when dirty (add/detach/cleanup/dynamic flip).
     void ensureOverlayCache() const;

@@ -196,7 +196,7 @@ void FormDialog::draw(SDL_Renderer* renderer) {
     drawBackgroundAndBorder(renderer);
     if (m_titleBarHeight > 0) {
         drawTitleBar(renderer, 0, 0, m_width, m_titleBarHeight);
-        const Style normal = getComposedStyle(ElementState::Normal);
+        const Style& normal = getComposedStyleRef(ElementState::Normal);
         const SDL_Color textColor = normal.textColor.value_or(constants::kDefaultTextColor);
         const int fontSize = normal.fontSize.value_or(
             m_manager.getTheme().getDefaultStyle().fontSize.value_or(16));

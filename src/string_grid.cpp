@@ -763,7 +763,7 @@ bool StringGrid::requestContextMenu(int x, int y) {
 
 // Direct rendering
 void StringGrid::drawDirect(SDL_Renderer* renderer) {
-    Style style = getComposedStyle(m_state);
+    const Style& style = getComposedStyleRef(m_state);
     
     SDL_Color cellBackgroundColor = style.backgroundColor.value_or(m_cellBackgroundColor);
     SDL_Color textColor = style.textColor.value_or(m_textColor);
