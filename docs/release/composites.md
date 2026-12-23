@@ -60,8 +60,12 @@ Wspólna baza wszystkich dialogów (`DialogBox`, `FileDialog`, `ColorDialog`,
   warstwowe: zamknięcie zagnieżdżonego dialogu przywraca fokus do
   poprzedniego modala; podwójne `close()` nie zdejmuje zakresu dwa razy.
   Zapisane uchwyty są generacyjne — usunięty element nie zostawia wiszącego
-  wskaźnika. `pushFocusScope()`/`popFocusScope()` managera pozostają osobnym
-  mechanizmem (menu/dialogi używają zakresów modalnych).
+  wskaźnika. Zakresy żyją w jednym `FocusManager` (owner-tagged, wspólne z
+  `ContextMenu`/menu bar); legacy `pushFocusScope()`/`popFocusScope()`
+  managera nadal działają dla wywołań bez właściciela. `cleanup()` usuwa
+  osierocone zakresy (ukryty/usunięty właściciel), przywracając fokus tylko
+  gdy zdejmowany zakres był wierzchołkiem stosu i zapisany element jest nadal
+  focusowalny, widoczny i włączony; inaczej czyści fokus.
 
 ### Role przycisków i Enter/Esc
 
@@ -200,9 +204,9 @@ manager.addElement(std::move(dialog));
 |--------|------|
 | `void setMessage(std::string_view message)` | Zmienia treść komunikatu |
 | `void setTitle(std::string_view title)` | Ustawia/zmienia tytuł okna |
-| `void autoSize()` / `void fitToContent()` | Dopasowuje rozmiar do zmierzonego komunikatu, przycisków, paska tytułu i paddingów, potem centruje w viewporcie; kolejne `setMessage`/`setTitle`/zmiany metryk powtarzają auto-size |
-| `LayoutSize getPreferredSize() const` | Preferowany rozmiar bez mutacji dialogu |
-| `void setPaddings(int left, int top, int right, int bottom)` / `void setPadding(int padding)` | Nadpisuje domyślny padding (10/10/10/15) |
+| `void autoSize()` / `void autoSize(const SizeLimits& limits)` | Dopasowuje rozmiar do zmierzonego komunikatu, przycisków, paska tytułu i paddingów (opcjonalne `minWidth`/`maxWidth`/`minHeight`/`maxHeight`, zero = bez ograniczenia), potem centruje w viewporcie; kolejne `setMessage`/`setTitle`/zmiany metryk powtarzają auto-size |
+| `LayoutSize getPreferredSize() const` / `getPreferredSize(const SizeLimits& limits) const` | Preferowany rozmiar bez mutacji dialogu |
+| `void setPaddings(int left, int top, int right, int bottom)` | Nadpisuje domyślny padding (10/10/10/15) |
 | `void setButtonHeight(int height)` / `void setTitleBarHeight(int height)` | Wysokość przycisków (domyślnie 35) / paska tytułu (domyślnie 30) |
 | `bool hasTitleBar() const` | Czy dialog ma pasek tytułu |
 | `void close()` | Zamyka dialog (oznacza do usunięcia; wymaga `cleanup()` w pętli) |
@@ -409,8 +413,7 @@ stronę: [widgets/FormDialog.md](widgets/FormDialog.md). Wspólna baza
 `ModalDialog` opisana jest powyżej.
 
 - **Default/Cancel role**: `setDefaultButton(int id)` / `setCancelButton(int id)`
-  (aliasy `setDefaultButtonId`/`setCancelButtonId`, gettery
-  `getDefaultButtonId()`/`getCancelButtonId()`) przypisują rolę
+  (gettery `getDefaultButtonId()`/`getCancelButtonId()`) przypisują rolę
   `DialogButtonRole` zarejestrowanemu przyciskowi, a zmiana id czyszczą rolę
   na poprzednim przycisku. `Enter`/`KP_ENTER` uruchamia przycisk Default
   (przez `performClick()` → `on_command(id)`), `Esc` — Cancel; brak przycisku
@@ -419,9 +422,9 @@ stronę: [widgets/FormDialog.md](widgets/FormDialog.md). Wspólna baza
   buttonHeight = 28, buttonWidth = 90, spacing = 10)` tworzy przyciski o
   kolejnych id (od `firstId`) i układa je wyśrodkowanym pasem `StackLayout`;
   `y < 0` przypina pas nad dolnym marginesem. `layoutButtonRow(ids, y, spacing,
-  sideMargin)` / `autoLayoutButtons(...)` dodają zarządzany wiersz dla
-  istniejących id. `layoutChildren()` przelicza wiersze po zmianie rozmiaru;
-  elementy umieszczone jawnie (poza wierszem) zachowują swoje recty.
+  sideMargin)` dodaje zarządzany wiersz dla istniejących id. `layoutChildren()`
+  przelicza wiersze po zmianie rozmiaru; elementy umieszczone jawnie (poza
+  wierszem) zachowują swoje recty.
 - Formularz **nie jest przeciągalny** i używa stylu `ComponentType::FormDialog`
   (motyw definiuje go we wszystkich presetach).
 
@@ -441,14 +444,15 @@ dialog->setOnSelect([](ListDialog* d, const std::string& id, size_t index) { /* 
 - Fabryka centruje dialog, dodaje go jako top-level overlay i zwraca surowy
   wskaźnik; `ChoiceDialog` to alias `ListDialog`.
 - Wynik: indeks potwierdzonej pozycji (`>= 0`) lub `-1` po anulowaniu.
-- Pozycje niosą `id`, `text`, `enabled`, `current`; wyłączone wiersze są
-  pomijane przez nawigację i nie mogą zostać wybrane/potwierdzone; brak
-  wybieralnej pozycji → OK/Enter/`confirmSelection()` to no-op.
+- Pozycje niosą `id`, `text`, `enabled`, `current`; `current` jest wyliczane z
+  zaznaczenia `ListView` (`getItems()` zwraca wektor po wartości). Wyłączone
+  wiersze są pomijane przez nawigację i nie mogą zostać wybrane/potwierdzone;
+  brak wybieralnej pozycji → OK/Enter/`confirmSelection()` to no-op.
 - Fokus startuje na `ListView`, Tab cykl `ListView` → OK → Cancel; Esc
   anuluje z dowolnego fokusu.
 - Styl: powierzchnia `ComponentType::ListDialog`, dzieci z motywów
   `ListView`/`Label`/`Button`; wszystkie presety mają wpis `ListDialog`.
 - Rejestracja: `WidgetFactory`/`LayoutParser` (`"ListDialog"`/`"ChoiceDialog"`,
   propsy `title`, `prompt`, `items`, `selectedIndex`), C API
-  `sdlgui_list_dialog_*`/`sdlgui_choice_dialog_create`, przykład C++
-  `examples/71_list_dialog.cpp` i C `examples/c/17_game_features.c`.
+  `sdlgui_list_dialog_*`, przykład C++ `examples/71_list_dialog.cpp` i C
+  `examples/c/17_game_features.c`.

@@ -1,11 +1,11 @@
 /*
- * 17_game_features.c — Canvas2D, ListDialog/ChoiceDialog and pointer callbacks
+ * 17_game_features.c — Canvas2D, ListDialog and pointer callbacks
  * from pure C.
  *
  * A Canvas2D board draws grid/shapes/polyline/text using the retained API.
  * A Panel reports pointer callbacks and requests a crosshair cursor shape.
- * Buttons open a ListDialog and a ChoiceDialog with items and select/cancel
- * callbacks; a status label shows the latest event.
+ * Buttons open ListDialogs with items and select/cancel callbacks; a status
+ * label shows the latest event.
  *
  * Compile (requires dist/ artifacts from ./nob release):
  *   gcc -std=c11 -o 17_game_features examples/c/17_game_features.c \
@@ -84,14 +84,14 @@ static void on_choice_select(sdlgui_element_t dlg, const char* id, size_t index,
     AppCtx* app = (AppCtx*)data;
     char buf[160];
     (void)dlg;
-    snprintf(buf, sizeof buf, "ChoiceDialog selected: %s (index %zu)", id ? id : "", index);
+    snprintf(buf, sizeof buf, "ListDialog selected: %s (index %zu)", id ? id : "", index);
     set_status(app, buf);
 }
 
 static void on_choice_cancel(sdlgui_element_t dlg, void* data) {
     AppCtx* app = (AppCtx*)data;
     (void)dlg;
-    set_status(app, "ChoiceDialog cancelled");
+    set_status(app, "ListDialog cancelled");
 }
 
 static void on_open_list(sdlgui_element_t btn, void* data) {
@@ -127,8 +127,8 @@ static void on_open_choice(sdlgui_element_t btn, void* data) {
     };
     sdlgui_element_t dlg;
     (void)btn;
-    dlg = sdlgui_choice_dialog_create(app->gui, "ChoiceDialog",
-                                      "ChoiceDialog is an alias for ListDialog.",
+    dlg = sdlgui_list_dialog_create(app->gui, "ListDialog (compact)",
+                                      "Select an entry with custom callbacks.",
                                       items, sizeof(items) / sizeof(items[0]),
                                       420, 300);
     if (!dlg) {
@@ -217,7 +217,7 @@ int main(void) {
     btn_list = sdlgui_button_create(gui, NULL, 400, 146, 300, 38, "Open ListDialog...");
     sdlgui_button_set_on_click(btn_list, on_open_list, &app);
 
-    btn_choice = sdlgui_button_create(gui, NULL, 400, 194, 300, 38, "Open ChoiceDialog...");
+    btn_choice = sdlgui_button_create(gui, NULL, 400, 194, 300, 38, "Open ListDialog (compact)...");
     sdlgui_button_set_on_click(btn_choice, on_open_choice, &app);
 
     btn_clear = sdlgui_button_create(gui, NULL, 400, 242, 300, 38, "Clear Canvas");

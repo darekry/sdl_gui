@@ -85,13 +85,9 @@ struct ViewTransform {
     float offsetX = 0.0f;
     float offsetY = 0.0f;
     float effectiveScale() const noexcept;
-    bool isIdentity() const noexcept;
     SDL_FPoint worldToScreen(const SDL_FPoint& p) const noexcept;  // p * scale + offset
     SDL_FPoint screenToWorld(const SDL_FPoint& p) const noexcept;
-    SDL_FPoint apply(const SDL_FPoint& p) const noexcept;
-    SDL_FPoint inverse(const SDL_FPoint& p) const noexcept;
-    ViewTransform compose(const ViewTransform& child) const noexcept;
-    ViewTransform inverted() const noexcept;
+    CanvasTransform toCanvasTransform() const noexcept;
 };
 ```
 

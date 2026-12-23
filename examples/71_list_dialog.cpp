@@ -88,9 +88,9 @@ int main(int, char**) {
         listView->setColumnWidth(0, 320);
         listView->setSelectedRow(2);
 
-        listView->setOnRowSelectionChangeWithId(
-            [statusRef](ListView*, size_t row, const std::string& id) {
-                if (statusRef) statusRef->setText(selectionText(row, id));
+        listView->setOnSelectionChangeWithId(
+            [statusRef](StringGrid*, SelectionRange range, const std::string& id) {
+                if (statusRef) statusRef->setText(selectionText(range.start.row, id));
             });
         listView->setOnRowActivateWithId(
             [statusRef](ListView*, size_t row, const std::string& id) {

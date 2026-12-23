@@ -76,13 +76,14 @@ ListView dziedziczy z `StringGrid` metody metadata (`setRowId`/`getRowId`,
 | `void setOnRowClickWithId(RowIdCallback cb)` | `std::function<void(ListView*, size_t, const std::string& rowId)>` | Jak `setOnRowClick`, z `RowMetadata::id` |
 | `void setOnRowDoubleClickWithId(RowIdCallback cb)` | `std::function<void(ListView*, size_t, const std::string& rowId)>` | Jak `setOnRowDoubleClick`, z id wiersza |
 | `void setOnRowActivateWithId(RowIdCallback cb)` | `std::function<void(ListView*, size_t, const std::string& rowId)>` | Jak `setOnRowActivate`, z id wiersza |
-| `void setOnRowSelectionChange(RowCallback cb)` | `std::function<void(ListView*, size_t)>` | Zmiana zaznaczenia wiersza (start zakresu; nie woła się przy `clearSelection`) |
-| `void setOnRowSelectionChangeWithId(RowIdCallback cb)` | `std::function<void(ListView*, size_t, const std::string& rowId)>` | Jak `setOnRowSelectionChange`, z id wiersza |
 
-Warianty `*WithId` są niezależne od zwykłych — przy ustawionych obu wołają się
-oba. Identyfikator pochodzi z `RowMetadata::id` (domyślnie pusty). Wiersze
-wyłączone (`enabled == false`) są przyciemnione i pomijane przez kliknięcia,
-`setSelectedRow`, nawigację klawiaturą i typeahead.
+Zmiana zaznaczenia korzysta z bazowych callbacków `StringGrid`:
+`setOnSelectionChange` / `setOnSelectionChangeWithId` (`SelectionRange`, id
+wiersza początkowego; nie wołane przez `clearSelection`). Warianty `*WithId`
+są niezależne od zwykłych — przy ustawionych obu wołają się oba (jedna
+wewnętrzna ścieżka dispatchu). Identyfikator pochodzi z `RowMetadata::id`
+(domyślnie pusty). Wiersze wyłączone (`enabled == false`) są przyciemnione i
+pomijane przez kliknięcia, `setSelectedRow`, nawigację klawiaturą i typeahead.
 
 ### Nawigacja klawiaturą
 
@@ -178,7 +179,7 @@ int main(int, char**) {
 
 - ListView dziedziczy wszystkie metody `StringGrid` (m.in. `setCellText`, `setEditable`, `setOnCellEdit`, `setVerticalScrollEnabled`, `setRowId`, `setRowEnabled`, `setRowBackgroundColor`, `sortByColumn`) — działa na kolumnie 0.
 - Nagłówki i poziomy pasek przewijania są domyślnie ukryte; pionowy pasek i przewijanie kółkiem działają od razu.
-- `setSelectedRow` ustawia stan z kodu (nie wywołuje `setOnRowClick`/`setOnRowActivate`, ale zmiana zaznaczenia woła `setOnRowSelectionChange`/`*WithId`; `clearSelection` nie woła callbacku zmiany zaznaczenia).
+- `setSelectedRow` ustawia stan z kodu (nie wywołuje `setOnRowClick`/`setOnRowActivate`, ale zmiana zaznaczenia woła bazowe `setOnSelectionChange`/`*WithId`; `clearSelection` nie woła callbacku zmiany zaznaczenia).
 - W callbackach nie trzymaj surowych wskaźników do widgetów, które mogą zostać usunięte — używaj `ElementRef<T>`.
 - `getItem` zwraca `std::string_view` — skopiuj tekst, jeśli chcesz go przechować po modyfikacji listy.
 - `clearItems()` czyści teksty, metadata i zaznaczenie; `removeItem`/`insertItem`/sortowanie utrzymują metadata i korygują zaznaczenie.

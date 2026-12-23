@@ -10,43 +10,6 @@
 
 #include "std.hpp"
 
-namespace {
-
-Uint8 formScaleChannel(Uint8 value, int numerator, int denominator) {
-    return static_cast<Uint8>((static_cast<int>(value) * numerator) / denominator);
-}
-
-SDL_Color formShadeColor(SDL_Color color, int numerator, int denominator) {
-    return SDL_Color{formScaleChannel(color.r, numerator, denominator),
-                     formScaleChannel(color.g, numerator, denominator),
-                     formScaleChannel(color.b, numerator, denominator), color.a};
-}
-
-SDL_Color formDialogTitleFill(const Style& style) {
-    if (style.fillColor) return *style.fillColor;
-    if (style.backgroundColor) return formShadeColor(*style.backgroundColor, 3, 4);
-    if (style.borderColor) return *style.borderColor;
-    return constants::kTitleBarColor;
-}
-
-SDL_Color formDialogTitleLine(const Style& style, SDL_Color fill) {
-    if (style.borderColor) return *style.borderColor;
-    return formShadeColor(fill, 2, 3);
-}
-
-void drawFormDialogTitleBar(SDL_Renderer* renderer, int x, int y, int w, int h,
-                            const Style& style) {
-    if (w <= 0 || h <= 0) return;
-    const SDL_Color fill = formDialogTitleFill(style);
-    SetDrawColor(renderer, fill);
-    RenderFillRect(renderer, SDL_Rect{x, y, w, h});
-    const SDL_Color line = formDialogTitleLine(style, fill);
-    SetDrawColor(renderer, line);
-    RenderLine(renderer, x, y + h, x + w, y + h);
-}
-
-} // namespace
-
 FormDialog::FormDialog(GUIManager& manager, int x, int y, int width, int height,
                        std::string_view title)
     : ModalDialog(manager, x, y, width, height), m_title(title) {
@@ -117,32 +80,27 @@ Button* FormDialog::addButton(int id, std::string_view text,
     return raw;
 }
 
-void FormDialog::setDefaultButton(int id) {
-    if (m_defaultButtonId != id && m_defaultButtonId != -1) {
-        if (auto* old = dynamic_cast<Button*>(findItem(m_defaultButtonId))) {
-            if (old->getDialogButtonRole() == DialogButtonRole::Default) {
+void FormDialog::assignButtonRole(int previousId, int newId, DialogButtonRole role) {
+    if (previousId != newId && previousId != -1) {
+        if (auto* old = dynamic_cast<Button*>(findItem(previousId))) {
+            if (old->getDialogButtonRole() == role) {
                 old->setDialogButtonRole(DialogButtonRole::None);
             }
         }
     }
-    m_defaultButtonId = id;
-    if (auto* button = dynamic_cast<Button*>(findItem(id))) {
-        button->setDialogButtonRole(DialogButtonRole::Default);
+    if (auto* button = dynamic_cast<Button*>(findItem(newId))) {
+        button->setDialogButtonRole(role);
     }
 }
 
+void FormDialog::setDefaultButton(int id) {
+    assignButtonRole(m_defaultButtonId, id, DialogButtonRole::Default);
+    m_defaultButtonId = id;
+}
+
 void FormDialog::setCancelButton(int id) {
-    if (m_cancelButtonId != id && m_cancelButtonId != -1) {
-        if (auto* old = dynamic_cast<Button*>(findItem(m_cancelButtonId))) {
-            if (old->getDialogButtonRole() == DialogButtonRole::Cancel) {
-                old->setDialogButtonRole(DialogButtonRole::None);
-            }
-        }
-    }
+    assignButtonRole(m_cancelButtonId, id, DialogButtonRole::Cancel);
     m_cancelButtonId = id;
-    if (auto* button = dynamic_cast<Button*>(findItem(id))) {
-        button->setDialogButtonRole(DialogButtonRole::Cancel);
-    }
 }
 
 TextInput* FormDialog::addEdit(int id, std::string_view text,
@@ -267,15 +225,13 @@ std::vector<int> FormDialog::addButtonRow(int firstId,
     if (labels.empty()) return ids;
     const int height = std::max(1, buttonHeight);
     const int width = std::max(1, buttonWidth);
-    const int startY = y >= 0 ? y : std::max(0, m_height - height - 10);
-    int x = 10;
     ids.reserve(labels.size());
     for (size_t i = 0; i < labels.size(); ++i) {
         const int id = firstId + static_cast<int>(i);
-        Button* button = addButton(id, labels[i], x, startY, width, height);
+        // layoutButtonRow() below places the row; initial x/y are unused.
+        Button* button = addButton(id, labels[i], 0, 0, width, height);
         if (!button) continue;
         ids.push_back(id);
-        x += width + spacing;
     }
     layoutButtonRow(ids, y, spacing, 10);
     return ids;
@@ -333,24 +289,12 @@ ComponentType FormDialog::getComponentTypeId() const {
 }
 
 void FormDialog::draw(SDL_Renderer* renderer) {
-    drawBackgroundAndBorder(renderer);
+    Panel::draw(renderer);
     if (m_titleBarHeight > 0) {
         const Style& normal = getComposedStyleRef(ElementState::Normal);
-        drawFormDialogTitleBar(renderer, 0, 0, m_width, m_titleBarHeight, normal);
+        drawDialogTitleBar(renderer, 0, 0, m_width, m_titleBarHeight, normal);
+        drawDialogTitleText(renderer, m_manager, normal, m_title,
+                            0, 0, m_width, m_titleBarHeight, 8);
         drawResolvedBorder(renderer, SDL_Rect{0, 0, m_width, m_height}, normal, supportsBevel());
-
-        const SDL_Color textColor = normal.textColor.value_or(constants::kDefaultTextColor);
-        const int fontSize = normal.fontSize.value_or(
-            m_manager.getTheme().getDefaultStyle().fontSize.value_or(16));
-        const std::string fontPath = normal.fontName.value_or(constants::kDefaultFontPath);
-        auto font = m_manager.getFontManager().loadFont(fontPath, fontSize);
-        if (font && !m_title.empty()) {
-            auto texture = m_manager.getTextureManager().createTextureFromText(m_title, font, textColor);
-            if (texture) {
-                SDL_Rect dst{8, (m_titleBarHeight - TextureHeight(texture.get())) / 2,
-                             TextureWidth(texture.get()), TextureHeight(texture.get())};
-                RenderTexture(renderer, texture.get(), dst);
-            }
-        }
     }
 }

@@ -616,7 +616,7 @@ kliknięciu lub Esc (traktowany jako dismissal).
 | `sdlgui_grid_cell_draw_hook_t` | `void (*)(sdlgui_element_t element, SDL_Renderer* renderer, size_t row, size_t col, const sdlgui_rect_t* rect, void* userdata)` | StringGrid hook rysowania komórki (rect = komórka w koordynatach okna, po tle/tekście przed nakładką zaznaczenia) |
 | `sdlgui_row_id_callback_t` | `void (*)(sdlgui_element_t element, size_t row, const char* id, void* userdata)` | ListView callbacki `*WithId` — **id ważne tylko w trakcie callbacka** |
 | `sdlgui_list_dialog_select_callback_t` | `void (*)(sdlgui_element_t element, const char* id, size_t index, void* userdata)` | ListDialog `on_select`/`on_selection_change` — **id ważne tylko w trakcie callbacka** |
-| `sdlgui_pointer_callback_t` | `int (*)(sdlgui_element_t element, const sdlgui_pointer_event_t* event, void* userdata)` | Pointer/drag elementu; `1` konsumuje, `0` kontynuuje (hover: wynik ignorowany) |
+| `sdlgui_pointer_callback_t` | `int (*)(sdlgui_element_t element, const sdlgui_pointer_event_t* event, void* userdata)` | Pointer elementu; `1` konsumuje, `0` kontynuuje (hover: wynik ignorowany) |
 
 Wzorzec ustawiania: `sdlgui_<widget>_set_on_<event>(element, cb, userdata)` —
 `userdata` jest dowolnym wskaźnikiem przekazywanym z powrotem do callbacka
@@ -636,7 +636,7 @@ skopiuj string, jeśli ma przetrwać callback.
   GUIManagera, nie jest top-level w `m_elements`). Kolejne
   `sdlgui_cursor_create` zastępuje i niszczy poprzedni.
 - **Dialogi**: fabryki `sdlgui_dialog_box_*`, `sdlgui_file_dialog_*`,
-  `sdlgui_color_dialog_*`, `sdlgui_list_dialog_*`/`sdlgui_choice_dialog_create`
+  `sdlgui_color_dialog_*`, `sdlgui_list_dialog_*`
   i `sdlgui_message_box_*` tworzą top-level overlay (własność GUIManagera,
   brak parametru `parent`; centrują w viewporcie i dodają do managera już przy
   zwrocie). `sdlgui_dialog_close()`/`sdlgui_dialog_close_with_result()`
@@ -652,6 +652,11 @@ skopiuj string, jeśli ma przetrwać callback.
   zamykają go (`cleanup()` usuwa element). Wynik czytaj z
   `sdlgui_list_dialog_get_selected_index`/`get_selected_id` lub (dla
   dziedziczonego `ModalDialog`) przed `cleanup()`.
+- **Metadata wierszy**: w `StringGrid`/`ListView` jeden rekord wiersza niesie
+  komórki/tekst, `RowMetadata`, metadata komórek i tekstury (sort/insert/remove
+  przenoszą całość atomowo). Pola `selected`/`current` są pochodne od
+  zaznaczenia (odczyt liczy je z bieżącego zakresu/aktywnej komórki), a
+  `ListDialog` buduje `getItems()` z `ListView` bez lustrzanej kopii.
 - Uchwyt elementu jest surowym wskaźnikiem. Staje się **dangling** po:
   `sdlgui_element_mark_for_deletion()` + `sdlgui_cleanup()`, po
   `sdlgui_destroy()` oraz po zniszczeniu rodzica.
@@ -1026,7 +1031,8 @@ wątku; `NULL` gdy puste).
 
 `cells` musi być nie-`NULL` gdy `cell_count > 0` (inaczej błąd w
 `last_error` i brak zmiany). `selected`/`current` w metadata zaznaczają wiersz
-przy zapisie (`set_rows`/`set_row`/`insert_row`).
+przy zapisie C API (`set_rows`/`set_row`/`insert_row`); w C++ `selected`/`current`
+są polami pochodnymi odczytu z zaznaczenia.
 
 #### StringGrid — metadata wierszy i komórek
 
@@ -1132,7 +1138,6 @@ typedef struct {
 | `void sdlgui_canvas2d_push_clip(e, float x, float y, float w, float h)` / `void sdlgui_canvas2d_pop_clip(e)` | Stos clipów (transform-aware; zbędny pop = no-op) |
 | `void sdlgui_canvas2d_push_transform(e, float translate_x, float translate_y, float scale_x, float scale_y)` / `void sdlgui_canvas2d_pop_transform(e)` | Stos transformacji lokalnych |
 | `void sdlgui_canvas2d_set_on_paint(e, sdlgui_callback_t cb, void* userdata)` | Hook przebudowy listy, gdy brudna; `NULL` czyści |
-| `void sdlgui_canvas2d_set_on_rebuild(e, sdlgui_callback_t cb, void* userdata)` | Alias `set_on_paint` |
 | `void sdlgui_canvas2d_mark_dirty(e)` | Oznacza listę komend jako brudną (`onPaint` zostanie wywołany przy malowaniu) |
 | `int sdlgui_canvas2d_commands_dirty(e)` | `1` gdy lista brudna |
 | `void sdlgui_canvas2d_set_view_transform(e, float scale, float offset_x, float offset_y)` | Bazowa transformacja widoku: `screen = world * scale + offset` |
@@ -1145,7 +1150,7 @@ clip/transform i grubością linii (skalowaną przez `scale`); tekst jest
 skalowaną teksturą (bez re-rasteryzacji). C API nie ma wariantu
 `canvas2d_image` z `SharedTexture` — tylko ścieżka pliku.
 
-### ListDialog / ChoiceDialog
+### ListDialog
 
 ```c
 typedef struct {
@@ -1164,7 +1169,6 @@ typedef void (*sdlgui_list_dialog_select_callback_t)(sdlgui_element_t element,
 | Funkcja | Opis |
 |---------|------|
 | `sdlgui_element_t sdlgui_list_dialog_create(sdlgui_t gui, const char* title, const char* prompt, const sdlgui_list_dialog_item_t* items, size_t item_count, int width, int height)` | Tworzy wycentrowany dialog, dodaje jako top-level overlay i ustawia fokus na liście. `title`/`prompt` `NULL` → `""`; `width`/`height <= 0` → `460x340`; `items == NULL` przy `item_count > 0` → `NULL` + błąd |
-| `sdlgui_element_t sdlgui_choice_dialog_create(...)` | Alias `sdlgui_list_dialog_create` (te same argumenty) |
 | `void sdlgui_list_dialog_set_title(e, const char* title)` / `const char* sdlgui_list_dialog_get_title(e)` / `size_t sdlgui_list_dialog_get_title_buf(e, char* buf, size_t buf_len)` | Tytuł; getter zwraca kopię thread-local (`""` przy błędzie) |
 | `void sdlgui_list_dialog_set_prompt(e, const char* prompt)` / `const char* sdlgui_list_dialog_get_prompt(e)` / `size_t sdlgui_list_dialog_get_prompt_buf(e, char* buf, size_t buf_len)` | Prompt; getter kopia thread-local |
 | `void sdlgui_list_dialog_set_items(e, const sdlgui_list_dialog_item_t* items, size_t item_count)` | Zastępuje pozycje (kopiuje stringi) |
@@ -1265,9 +1269,6 @@ typedef enum {
 | `void sdlgui_element_set_on_wheel(e, cb, userdata)` | Kółko (`wheel_x`/`wheel_y`; bąbelkuje) |
 | `void sdlgui_element_set_on_hover_enter(e, cb, userdata)` | Wejście kursora (notyfikacja, wynik ignorowany) |
 | `void sdlgui_element_set_on_hover_leave(e, cb, userdata)` | Wyjście kursora (notyfikacja) |
-| `void sdlgui_element_set_on_drag_start(e, cb, userdata)` | Start dragu na LMB (auto-capture) |
-| `void sdlgui_element_set_on_drag_move(e, cb, userdata)` | Ruch dragu (także poza bounds) |
-| `void sdlgui_element_set_on_drag_end(e, cb, userdata)` | Koniec dragu na LMB-up |
 | `void sdlgui_element_set_cursor_shape(e, sdlgui_cursor_shape_t shape)` | Żądany kształt kursora na hooverze; nieprawidłowy shape/uchwyt → błąd |
 | `sdlgui_cursor_shape_t sdlgui_element_get_cursor_shape(e)` | Ustawiony kształt (`SDLGUI_CURSOR_DEFAULT` przy błędzie) |
 | `sdlgui_cursor_shape_t sdlgui_get_hovered_cursor_shape(gui)` | Ostatnio rozwiązany kształt dla hovera |
@@ -1277,11 +1278,12 @@ typedef enum {
 per odbiorca bąbelkowania; `wheel_x`/`wheel_y` są zerowe poza kółkiem,
 `click_count` zerowe poza press/release. Callbacki wskaźnika działają na
 każdym typie elementu; bez aktywnego capture bąbelkują od najgłębszego
-trafionego elementu do przodków (efektywnie widoczne i włączone). Zdefiniowany
-callback drag automatycznie przechwytuje mysz na LMB-down (`moveOutside`,
-`autoReleaseOnUp`), więc `drag_move` trwa poza obszarem do puszczenia LMB
-(lub ukrycia/wyłączenia/usunięcia). Hover wywołuje wyjścia przed wejściami,
-najgłębsze pierwsze. Kształt kursora: wygrywa najgłębszy nie-`Default` w
+trafionego elementu do przodków (cały łańcuch interaktywny: widoczny,
+włączony i niezaznaczony do usunięcia). C API udostępnia tylko callbacki
+wskaźnika; drag z auto-capture (`captureMouse` + `onDragMove`/`onMouseCaptureLost`)
+jest dostępny w C++ (`GUIElement`), nie w C API.
+Hover wywołuje wyjścia przed wejściami, najgłębsze pierwsze, z jednego
+hit-testu dispatchera. Kształt kursora: wygrywa najgłębszy nie-`Default` w
 łańcuchu hoverowanych, włączonych elementów; `NULL cb` czyści callback.
 
 **Nazwa `TEXT`**: `SDLGUI_CURSOR_TEXT` to historyczna wartość `5` w
@@ -1341,6 +1343,5 @@ tych setterów w C — role można ustawić przez
 
 Pełny przykład w czystym C: `examples/c/17_game_features.c` — `Canvas2D`
 (kształty, clip, transform, tekst), `Panel` z pointer callbackami i
-kształtem kursora `SDLGUI_CURSOR_CROSSHAIR`, oraz `sdlgui_list_dialog_create`/
-`sdlgui_choice_dialog_create` z pozycjami, disabled row i callbackami
-select/cancel.
+kształtem kursora `SDLGUI_CURSOR_CROSSHAIR`, oraz `sdlgui_list_dialog_create`
+z pozycjami, disabled row i callbackami select/cancel.

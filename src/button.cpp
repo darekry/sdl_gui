@@ -54,13 +54,8 @@ std::string Button::getText() const {
 }
 
 bool Button::performClick() {
-    if (!m_enabled || !m_visible || m_isMarkedForDeletion || !isEffectivelyVisible()) {
+    if (!isInteractive()) {
         return false;
-    }
-    for (const GUIElement* ancestor = m_parent; ancestor; ancestor = ancestor->getParent()) {
-        if (!ancestor->isEnabled() || ancestor->isMarkedForDeletion()) {
-            return false;
-        }
     }
     m_pressedByMouse = false;
     if (hasMouseCapture()) {

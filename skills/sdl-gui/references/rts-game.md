@@ -198,13 +198,15 @@ object outlives the animation.
   for camera pan and rubber-band selection (draw the box in `World::render`),
   or let `WorldView` do pan/wheel zoom for the map.
 - **Pointer callbacks on widgets**: use `setOnPointerDown/Up/Move/Wheel`,
-  `setOnHoverEnter/Leave` and `setOnDragStart/Move/End` instead of raw mouse
-  parsing for custom widgets/map overlays (`Canvas2D`, `Panel`, unit widgets).
-  Callbacks bubble from the deepest hit enabled element; returning `true`
-  consumes. Declaring `onDrag*` auto-captures the mouse on LMB down with
-  movement outside bounds; `PointerEvent` has window and per-recipient local
-  coordinates plus wheel deltas. Set `setCursorShape(...)` for crosshair,
-  move, resize, wait etc. — deepest non-Default shape wins.
+  `setOnHoverEnter/Leave` instead of raw mouse parsing for custom
+  widgets/map overlays (`Canvas2D`, `Panel`, unit widgets). Callbacks bubble
+  from the deepest hit interactive element (visible/enabled/not deleted along
+  the ancestor chain); returning `true` consumes. For drags use
+  `captureMouse(true)` on LMB-down plus virtual `onDragMove(x, y)` /
+  `onMouseCaptureLost()` (motion keeps routing outside bounds); `PointerEvent`
+  has window and per-recipient local coordinates plus wheel deltas. Set
+  `setCursorShape(...)` for crosshair, move, resize, wait etc. — deepest
+  non-Default shape wins.
 - Override `wantsPreProcessEvent()` returning `true` when the game must see
   clicks before GUI widgets (map clicks vs. HUD buttons). An active modal
   dialog blocks background pointer/keyboard/wheel/hover/cursor events

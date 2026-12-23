@@ -53,8 +53,8 @@ struct CellMetadata {
 struct RowMetadata {
     std::string id;                                  // stabilny identyfikator wiersza (callbacki *WithId)
     bool enabled = true;
-    bool selected = false;                           // utrzymywane z zaznaczenia
-    bool current = false;                            // utrzymywane z zaznaczenia (aktywna komórka)
+    bool selected = false;                           // pochodne: wyliczane przy odczycie z zaznaczenia
+    bool current = false;                            // pochodne: wskazuje wiersz aktywnej komórki
     std::optional<SDL_Color> backgroundColor;
     std::optional<SDL_Color> textColor;
     std::optional<std::string> icon;
@@ -104,15 +104,15 @@ wiersza i jest rysowana po lewej stronie tekstu.
 | `void setCellMetadata(size_t row, size_t col, const CellMetadata& metadata)` / `CellMetadata getCellMetadata(size_t row, size_t col) const` | Pełne metadata komórki |
 | `void setCellBackgroundColor(size_t row, size_t col, std::optional<SDL_Color> color)` / `void setCellTextColor(size_t row, size_t col, std::optional<SDL_Color> color)` / `void setCellIcon(size_t row, size_t col, std::optional<std::string> icon)` | Skróty ustawiające pojedyncze pole `CellMetadata` |
 
-Metadata są utrzymywane w wyrównaniu z komórkami przy zmianach rozmiaru
-(`setRowCount`/`setColumnCount`), `setRows`/`setRow`/`insertRow`/`removeRow`
-oraz sortowaniu. Zmniejszenie liczby wierszy lub kolumn przycina zaznaczenie
+Dane trzymane są w jednym rekordzie wiersza (komórki, `RowMetadata`, metadata
+komórek i lease'y tekstur); `setRows`/`setRow`/`insertRow`/`removeRow` i
+sortowanie przenoszą cały rekord atomowo. `selected`/`current` w
+`RowMetadata` są wyliczane przy odczycie (`getRowMetadata`/`isRow*`) z bieżącego
+zaznaczenia. Zmniejszenie liczby wierszy lub kolumn przycina zaznaczenie
 (aktywną komórkę i zakres) do nowych granic; gdy wymiar spada do zera,
-zaznaczenie jest czyszczone. Resize nie woła callbacków zaznaczenia, a
-`selected`/`current` w `RowMetadata` są aktualizowane do przyciętego stanu.
-`clear()` usuwa wiersze razem z metadata (liczba kolumn
-zostaje), a `selected`/`current` w `RowMetadata` są aktualizowane na bieżąco
-z zaznaczenia. Wiersze wyłączone (`enabled == false`) są rysowane przyciemnione
+zaznaczenie jest czyszczone. Resize nie woła callbacków zaznaczenia.
+`clear()` usuwa wiersze razem z metadata (liczba kolumn zostaje). Wiersze
+wyłączone (`enabled == false`) są rysowane przyciemnione
 (tło × 0,82, tekst × 0,5), odrzucane przez programowe i myszowe zaznaczanie,
 pomijane przez nawigację klawiaturą i typeahead; kliknięcie takiego wiersza
 nie woła callbacków kliknięcia. Ikona może nie istnieć w zasobach — wtedy
@@ -172,9 +172,10 @@ Zaznaczenie programowe i myszą odrzuca wiersze wyłączone (`isRowEnabled() ==
 false`): `setSelectedCell` wymaga włączonego wiersza, `setSelectionRange` —
 włączonych wierszy początkowego i końcowego, a kliknięcie wyłączonego wiersza
 nie zmienia zaznaczenia ani nie woła callbacków. Wyłączenie wiersza objętego
-zaznaczeniem automatycznie czyści zaznaczenie. Metadata wiersza
-(`selected`/`current`) jest synchronizowane z zaznaczeniem: `selected` obejmuje
-wszystkie wiersze zakresu, `current` wskazuje wiersz aktywnej komórki.
+zaznaczeniem automatycznie czyści zaznaczenie. Pola wiersza
+`selected`/`current` (w `getRowMetadata`) są wyliczane z zaznaczenia:
+`selected` obejmuje wszystkie wiersze zakresu, `current` wskazuje wiersz
+aktywnej komórki.
 
 ### Edycja w miejscu
 

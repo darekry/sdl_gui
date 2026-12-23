@@ -17,14 +17,14 @@ WorldView::WorldView(GUIManager& manager, int x, int y, int width, int height)
     // The world layer is drawn raw (SDL) underneath; all three panels stay
     // fully transparent so they never cover it — an opaque Panel background
     // here hid the whole map in the game.
-    makeTransparent(this);
+    clearChrome(this);
     auto viewport = std::make_unique<Panel>(manager, 0, 0, width, height);
     viewport->setClipChildren(true);
-    makeTransparent(viewport.get());
+    clearChrome(viewport.get());
     m_viewport = viewport.get();
 
     auto content = std::make_unique<Panel>(manager, 0, 0, width, height);
-    makeTransparent(content.get());
+    clearChrome(content.get());
     m_content = content.get();
     viewport->addChild(std::move(content));
 
@@ -104,48 +104,33 @@ WorldView::WorldView(GUIManager& manager, int x, int y, int width, int height)
 }
 
 void WorldView::setWorldSize(int width, int height) {
-    const float oldCamX = m_camX;
-    const float oldCamY = m_camY;
-    const float oldZoom = m_zoom;
     m_worldWidth = std::max(0, width);
     m_worldHeight = std::max(0, height);
     m_content->setSize(std::max(1, m_worldWidth), std::max(1, m_worldHeight));
-    applyViewChange(oldCamX, oldCamY, oldZoom);
+    commitViewChange();
     markDirty();
 }
 
 void WorldView::setCamera(int x, int y) {
-    const float oldCamX = m_camX;
-    const float oldCamY = m_camY;
-    const float oldZoom = m_zoom;
     m_camX = static_cast<float>(x);
     m_camY = static_cast<float>(y);
-    applyViewChange(oldCamX, oldCamY, oldZoom);
+    commitViewChange();
 }
 
 void WorldView::panBy(int dx, int dy) {
-    const float oldCamX = m_camX;
-    const float oldCamY = m_camY;
-    const float oldZoom = m_zoom;
     m_camX += static_cast<float>(dx);
     m_camY += static_cast<float>(dy);
-    applyViewChange(oldCamX, oldCamY, oldZoom);
+    commitViewChange();
 }
 
 void WorldView::panByScreen(int dx, int dy) {
     const float zoom = m_zoom > 0.0f ? m_zoom : 1.0f;
-    const float oldCamX = m_camX;
-    const float oldCamY = m_camY;
-    const float oldZoom = m_zoom;
     m_camX += static_cast<float>(dx) / zoom;
     m_camY += static_cast<float>(dy) / zoom;
-    applyViewChange(oldCamX, oldCamY, oldZoom);
+    commitViewChange();
 }
 
 void WorldView::centerOn(int worldX, int worldY) {
-    const float oldCamX = m_camX;
-    const float oldCamY = m_camY;
-    const float oldZoom = m_zoom;
     const bool unitZoom = ViewTransform::sameValue(m_zoom, 1.0f);
     const float halfW = unitZoom
         ? static_cast<float>(m_width / 2)
@@ -155,7 +140,7 @@ void WorldView::centerOn(int worldX, int worldY) {
         : static_cast<float>(m_height) * 0.5f / m_zoom;
     m_camX = static_cast<float>(worldX) - halfW;
     m_camY = static_cast<float>(worldY) - halfH;
-    applyViewChange(oldCamX, oldCamY, oldZoom);
+    commitViewChange();
 }
 
 int WorldView::getCamX() const {
@@ -170,11 +155,8 @@ void WorldView::setZoom(float zoom) {
     if (!std::isfinite(zoom)) {
         return;
     }
-    const float oldCamX = m_camX;
-    const float oldCamY = m_camY;
-    const float oldZoom = m_zoom;
     m_zoom = clampZoom(zoom);
-    applyViewChange(oldCamX, oldCamY, oldZoom);
+    commitViewChange();
 }
 
 void WorldView::setZoomLimits(float minZoom, float maxZoom) {
@@ -187,13 +169,10 @@ void WorldView::setZoomLimits(float minZoom, float maxZoom) {
     if (maxZoom < minZoom) {
         maxZoom = minZoom;
     }
-    const float oldCamX = m_camX;
-    const float oldCamY = m_camY;
-    const float oldZoom = m_zoom;
     m_minZoom = minZoom;
     m_maxZoom = maxZoom;
     m_zoom = clampZoom(m_zoom);
-    applyViewChange(oldCamX, oldCamY, oldZoom);
+    commitViewChange();
 }
 
 void WorldView::zoomBy(float factor) {
@@ -204,8 +183,6 @@ void WorldView::zoomAt(int viewportX, int viewportY, float factor) {
     if (!std::isfinite(factor) || factor <= 0.0f) {
         return;
     }
-    const float oldCamX = m_camX;
-    const float oldCamY = m_camY;
     const float oldZoom = m_zoom;
     const float newZoom = clampZoom(oldZoom * factor);
     if (ViewTransform::sameValue(newZoom, oldZoom)) {
@@ -218,7 +195,7 @@ void WorldView::zoomAt(int viewportX, int viewportY, float factor) {
     m_zoom = newZoom;
     m_camX = worldX - sx / newZoom;
     m_camY = worldY - sy / newZoom;
-    applyViewChange(oldCamX, oldCamY, oldZoom);
+    commitViewChange();
 }
 
 ViewTransform WorldView::getViewTransform() const {
@@ -265,17 +242,6 @@ GUIElement* WorldView::addWorldChild(std::unique_ptr<GUIElement> child) {
     return m_content->addChild(std::move(child));
 }
 
-Canvas2D* WorldView::configureCanvasContent(Canvas2D* canvas) {
-    if (!canvas) {
-        return nullptr;
-    }
-    makeCanvasTransparent(canvas);
-    canvas->setPosition(0, 0);
-    canvas->setSize(m_width, m_height);
-    canvas->setViewTransform(getViewTransform());
-    return canvas;
-}
-
 Canvas2D* WorldView::addCanvasContent(std::unique_ptr<Canvas2D> canvas) {
     if (!canvas) {
         return m_canvasContent;
@@ -284,9 +250,9 @@ Canvas2D* WorldView::addCanvasContent(std::unique_ptr<Canvas2D> canvas) {
         return m_canvasContent;
     }
     Canvas2D* raw = canvas.get();
+    clearChrome(raw);
     m_viewport->addChild(std::move(canvas));
     m_canvasContent = raw;
-    configureCanvasContent(raw);
     syncCanvasContent();
     return raw;
 }
@@ -300,9 +266,12 @@ Canvas2D* WorldView::createCanvasContent() {
 }
 
 void WorldView::syncCanvasContent() {
-    if (m_canvasContent) {
-        m_canvasContent->setViewTransform(getViewTransform());
+    if (!m_canvasContent) {
+        return;
     }
+    m_canvasContent->setPosition(0, 0);
+    m_canvasContent->setSize(m_width, m_height);
+    m_canvasContent->setViewTransform(getViewTransform());
 }
 
 bool WorldView::isBackgroundTargetAt(int windowX, int windowY) const {
@@ -329,24 +298,10 @@ SDL_Point WorldView::screenToWorld(int screenX, int screenY) const {
 }
 
 void WorldView::layoutChildren() {
-    const float oldCamX = m_camX;
-    const float oldCamY = m_camY;
-    const float oldZoom = m_zoom;
-
     // Viewport fills the whole widget (no sliders — camera is programmatic).
     m_viewport->setPosition(0, 0);
     m_viewport->setSize(m_width, m_height);
-    if (m_canvasContent) {
-        m_canvasContent->setPosition(0, 0);
-        m_canvasContent->setSize(m_width, m_height);
-    }
-    clampCamera();
-    applyCamera();
-    if (!ViewTransform::sameValue(m_camX, oldCamX) ||
-        !ViewTransform::sameValue(m_camY, oldCamY) ||
-        !ViewTransform::sameValue(m_zoom, oldZoom)) {
-        notifyCameraChanged();
-    }
+    commitViewChange();
 }
 
 float WorldView::clampZoom(float zoom) const {
@@ -366,19 +321,18 @@ void WorldView::clampCamera() {
     m_camY = std::clamp(m_camY, 0.0f, maxY);
 }
 
-void WorldView::applyCamera() {
+void WorldView::commitViewChange() {
+    clampCamera();
     // Legacy world children are not scaled: content stays a 1:1 shift.
     m_content->setPosition(-static_cast<int>(std::lround(m_camX)),
                            -static_cast<int>(std::lround(m_camY)));
     syncCanvasContent();
-}
-
-void WorldView::applyViewChange(float oldCamX, float oldCamY, float oldZoom) {
-    clampCamera();
-    applyCamera();
-    if (!ViewTransform::sameValue(m_camX, oldCamX) ||
-        !ViewTransform::sameValue(m_camY, oldCamY) ||
-        !ViewTransform::sameValue(m_zoom, oldZoom)) {
+    if (!ViewTransform::sameValue(m_appliedCamX, m_camX) ||
+        !ViewTransform::sameValue(m_appliedCamY, m_camY) ||
+        !ViewTransform::sameValue(m_appliedZoom, m_zoom)) {
+        m_appliedCamX = m_camX;
+        m_appliedCamY = m_camY;
+        m_appliedZoom = m_zoom;
         notifyCameraChanged();
     }
 }
@@ -406,17 +360,7 @@ void WorldView::notifyCameraChanged() {
     } while (m_cameraNotifyPending && m_onCameraChanged);
 }
 
-void WorldView::makeTransparent(GUIElement* element) {
-    static constexpr ElementState kStates[] = {
-        ElementState::Normal, ElementState::Hover, ElementState::Pressed,
-        ElementState::Disabled};
-    static constexpr SDL_Color kTransparent{0, 0, 0, 0};
-    for (ElementState state : kStates) {
-        element->setBackgroundColor(state, kTransparent);
-    }
-}
-
-void WorldView::makeCanvasTransparent(Canvas2D* canvas) {
+void WorldView::clearChrome(GUIElement* element) {
     static constexpr ElementState kStates[] = {
         ElementState::Normal, ElementState::Hover, ElementState::Pressed,
         ElementState::Disabled};
@@ -431,6 +375,6 @@ void WorldView::makeCanvasTransparent(Canvas2D* canvas) {
         s.borderColorOuterBottomRight = kTransparent;
         s.borderColorInnerTopLeft = kTransparent;
         s.borderColorInnerBottomRight = kTransparent;
-        canvas->setStyle(state, s);
+        element->setStyle(state, s);
     }
 }

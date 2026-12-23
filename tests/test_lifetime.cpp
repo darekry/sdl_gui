@@ -342,17 +342,17 @@ TEST_CASE("Lifetime - WidgetFactory new widget props", "[lifetime]") {
 
     SECTION("ListView metadata items") {
         WidgetProps props;
-        WidgetListItemSpec first;
+        WidgetRowSpec first;
         first.text = "first";
-        first.id = "id1";
-        first.enabled = false;
-        first.backgroundColor = SDL_Color{1, 2, 3, 255};
-        WidgetListItemSpec second;
+        first.metadata.id = "id1";
+        first.metadata.enabled = false;
+        first.metadata.backgroundColor = SDL_Color{1, 2, 3, 255};
+        WidgetRowSpec second;
         second.text = "second";
-        second.id = "id2";
-        second.current = true;
-        second.textColor = SDL_Color{4, 5, 6, 255};
-        second.icon = "ico";
+        second.metadata.id = "id2";
+        second.metadata.current = true;
+        second.metadata.textColor = SDL_Color{4, 5, 6, 255};
+        second.metadata.icon = "ico";
         props.listItems = {first, second};
 
         auto lvEl = WidgetFactory::create(manager, "ListView", props);
@@ -387,16 +387,16 @@ TEST_CASE("Lifetime - WidgetFactory new widget props", "[lifetime]") {
     SECTION("StringGrid rows metadata") {
         WidgetProps props;
         props.hasGridRows = true;
-        WidgetGridRowSpec first;
+        WidgetRowSpec first;
         first.cells = {"a", "b"};
-        first.id = "r1";
-        first.current = true;
-        WidgetGridRowSpec second;
+        first.metadata.id = "r1";
+        first.metadata.current = true;
+        WidgetRowSpec second;
         second.cells = {"c", "d"};
-        second.id = "r2";
-        second.enabled = false;
-        second.backgroundColor = SDL_Color{7, 8, 9, 255};
-        second.icon = "ico";
+        second.metadata.id = "r2";
+        second.metadata.enabled = false;
+        second.metadata.backgroundColor = SDL_Color{7, 8, 9, 255};
+        second.metadata.icon = "ico";
         props.gridRows = {first, second};
 
         auto gridEl = WidgetFactory::create(manager, "StringGrid", props);
@@ -461,19 +461,19 @@ TEST_CASE("Lifetime - WidgetFactory new widget props", "[lifetime]") {
         props.h = 260;
         props.title = "Pick";
         props.prompt = "Choose a row";
-        WidgetListItemSpec first;
-        first.id = "a";
+        WidgetRowSpec first;
+        first.metadata.id = "a";
         first.text = "Alpha";
-        first.enabled = true;
-        WidgetListItemSpec second;
-        second.id = "b";
+        first.metadata.enabled = true;
+        WidgetRowSpec second;
+        second.metadata.id = "b";
         second.text = "Beta";
-        second.enabled = true;
-        second.current = true;
-        WidgetListItemSpec third;
-        third.id = "c";
+        second.metadata.enabled = true;
+        second.metadata.current = true;
+        WidgetRowSpec third;
+        third.metadata.id = "c";
         third.text = "Gamma";
-        third.enabled = false;
+        third.metadata.enabled = false;
         props.listItems = {first, second, third};
 
         auto el = WidgetFactory::create(manager, "ListDialog", props);

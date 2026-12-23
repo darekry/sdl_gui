@@ -66,8 +66,6 @@ public:
     // registered Button items when present (ModalDialog Enter/Esc path).
     void setDefaultButton(int id);
     void setCancelButton(int id);
-    void setDefaultButtonId(int id) { setDefaultButton(id); }
-    void setCancelButtonId(int id) { setCancelButton(id); }
     [[nodiscard]] int getDefaultButtonId() const { return m_defaultButtonId; }
     [[nodiscard]] int getCancelButtonId() const { return m_cancelButtonId; }
 
@@ -79,10 +77,6 @@ public:
                                   int buttonWidth = 90, int spacing = 10);
     void layoutButtonRow(const std::vector<int>& ids, int y = -1,
                          int spacing = 10, int sideMargin = 10);
-    void autoLayoutButtons(const std::vector<int>& ids, int y = -1,
-                           int spacing = 10, int sideMargin = 10) {
-        layoutButtonRow(ids, y, spacing, sideMargin);
-    }
 
     ComponentType getComponentTypeId() const override;
 
@@ -107,6 +101,7 @@ private:
     [[nodiscard]] const Item* findItemData(int id) const;
     void placeNewWidget(GUIElement* child, int x, int y, int w, int h);
     void arrangeButtonRow(const ButtonRow& row);
+    void assignButtonRole(int previousId, int newId, DialogButtonRole role);
 
     std::vector<Item> m_items;
     std::vector<ButtonRow> m_buttonRows;

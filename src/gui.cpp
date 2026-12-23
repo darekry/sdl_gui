@@ -6,6 +6,8 @@
 #include "layout.hpp"
 #include "sdl_deleters.hpp"
 #include "constants.hpp"
+#include "text_layout.hpp"
+#include "render_helpers.hpp"
 #include <SDL3/SDL.h>
 #include "std.hpp"
 
@@ -40,42 +42,6 @@ namespace {
     }
 
     SDL_FPoint zeroTexCoord(float, float) { return {0, 0}; }
-
-    // Blit-time opacity: temporarily overrides a texture's alpha modulation,
-    // restores the previous value on scope exit. No-op (zero SDL calls) for
-    // full opacity. Safe with the shared render cache: rendering is
-    // single-threaded and every blit site sets the mod explicitly, so no
-    // modulation state leaks into a sibling sharing the same SDL_Texture.
-    struct ScopedTextureAlpha {
-        ScopedTextureAlpha(SDL_Texture* tex, Uint8 alpha) : m_tex(nullptr), m_old(255) {
-            if (!tex || alpha == 255) {
-                return;
-            }
-            m_tex = tex;
-            SDL_GetTextureAlphaMod(tex, &m_old);
-            SDL_SetTextureAlphaMod(tex, alpha);
-        }
-        ~ScopedTextureAlpha() {
-            if (m_tex) {
-                SDL_SetTextureAlphaMod(m_tex, m_old);
-            }
-        }
-        ScopedTextureAlpha(const ScopedTextureAlpha&) = delete;
-        ScopedTextureAlpha& operator=(const ScopedTextureAlpha&) = delete;
-    private:
-        SDL_Texture* m_tex;
-        Uint8 m_old;
-    };
-
-    Uint8 opacityToAlpha(float opacity) {
-        if (opacity >= 1.0f) {
-            return 255;
-        }
-        if (opacity <= 0.0f) {
-            return 0;
-        }
-        return static_cast<Uint8>(opacity * 255.0f);
-    }
 
     // Oś-aligned bounding box rotowanego prostokąta (do cullingu i clipa).
     // Rotacja SDL jest clockwise, ale AABB zależy tylko od |cos|/|sin|,
@@ -260,19 +226,17 @@ GUIElement::~GUIElement() {
     }
     if (!m_manager.isDestroying()) {
         // Direct destruction (detach/reset/clearChildren): deliver pending
-        // leave/capture-lost notifications; skipped during manager teardown
+        // hover/capture-lost notifications; skipped during manager teardown
         // because user callbacks may reference already-destroyed app state.
-        if (m_isHovered) processHoverTooltip(false);
-        if (m_pointerHovered) {
-            int x = 0, y = 0;
-            m_manager.getMousePosition(x, y);
-            updatePointerHover(false, x, y, static_cast<uint32_t>(SDL_GetModState()));
-        }
+        // Hide first so the hover refresh's hit-test cannot resolve this
+        // dying subtree, then the old hover chain leaves deepest-first.
+        m_visible = false;
+        m_manager.m_dispatcher.dropHoveredSubtree(this);
+        clearHoverStateRecursive();
         if (hasMouseCapture()) {
             releaseMouse();
         }
     }
-    m_manager.unregisterPointerHoverElement(this);
     m_manager.unregisterElement(this);
     if (tooltipTimerId != 0) {
         stopTimer(tooltipTimerId);
@@ -283,8 +247,9 @@ GUIElement::~GUIElement() {
 void GUIElement::setEnabled(bool enabled) {
     if (m_enabled == enabled) return;
     m_enabled = enabled;
-    if (!enabled) {
+    if (!enabled && !m_manager.isDestroying()) {
         clearHoverStateRecursive();
+        m_manager.m_dispatcher.refreshHover();
         if (hasMouseCapture()) {
             releaseMouse();
         }
@@ -295,8 +260,9 @@ void GUIElement::setVisible(bool visible) {
     if (m_visible == visible) return;
     m_visible = visible;
     invalidateLayout();
-    if (!visible) {
+    if (!visible && !m_manager.isDestroying()) {
         clearHoverStateRecursive();
+        m_manager.m_dispatcher.refreshHover();
         if (hasMouseCapture()) {
             releaseMouse();
         }
@@ -338,8 +304,6 @@ void GUIElement::setSize(int width, int height) {
         m_inSizeLayout = true;
         layoutChildren();
         m_inSizeLayout = false;
-    } else {
-        m_layoutDirty = true;
     }
     markDirty();
     invalidateLayout();
@@ -549,135 +513,62 @@ bool GUIElement::dispatchEventHook(const SDL_Event& e) {
     return m_eventHook.callback(e, local_x, local_y, m_eventHook.userdata);
 }
 
-GUIElement::PointerCallbacks& GUIElement::ensurePointerCallbacks() {
+void GUIElement::setPointerCallback(PointerCallbackKind kind, PointerCallback callback) {
+    if (!callback) {
+        if (!m_pointerCallbacks) return;
+        m_pointerCallbacks->callbacks[static_cast<size_t>(kind)] = nullptr;
+        for (const PointerCallback& cb : m_pointerCallbacks->callbacks) {
+            if (cb) return;
+        }
+        m_pointerCallbacks.reset();
+        return;
+    }
     if (!m_pointerCallbacks) {
         m_pointerCallbacks = std::make_unique<PointerCallbacks>();
     }
-    return *m_pointerCallbacks;
+    m_pointerCallbacks->callbacks[static_cast<size_t>(kind)] = std::move(callback);
 }
 
-const GUIElement::PointerCallback& GUIElement::getOnPointerDown() const {
-    static const PointerCallback empty;
-    return m_pointerCallbacks ? m_pointerCallbacks->onPointerDown : empty;
-}
-const GUIElement::PointerCallback& GUIElement::getOnPointerUp() const {
-    static const PointerCallback empty;
-    return m_pointerCallbacks ? m_pointerCallbacks->onPointerUp : empty;
-}
-const GUIElement::PointerCallback& GUIElement::getOnPointerMove() const {
-    static const PointerCallback empty;
-    return m_pointerCallbacks ? m_pointerCallbacks->onPointerMove : empty;
-}
-const GUIElement::PointerCallback& GUIElement::getOnWheel() const {
-    static const PointerCallback empty;
-    return m_pointerCallbacks ? m_pointerCallbacks->onWheel : empty;
-}
-const GUIElement::PointerCallback& GUIElement::getOnHoverEnter() const {
-    static const PointerCallback empty;
-    return m_pointerCallbacks ? m_pointerCallbacks->onHoverEnter : empty;
-}
-const GUIElement::PointerCallback& GUIElement::getOnHoverLeave() const {
-    static const PointerCallback empty;
-    return m_pointerCallbacks ? m_pointerCallbacks->onHoverLeave : empty;
-}
-const GUIElement::PointerCallback& GUIElement::getOnDragStart() const {
-    static const PointerCallback empty;
-    return m_pointerCallbacks ? m_pointerCallbacks->onDragStart : empty;
-}
-const GUIElement::PointerCallback& GUIElement::getOnDragMove() const {
-    static const PointerCallback empty;
-    return m_pointerCallbacks ? m_pointerCallbacks->onDragMove : empty;
-}
-const GUIElement::PointerCallback& GUIElement::getOnDragEnd() const {
-    static const PointerCallback empty;
-    return m_pointerCallbacks ? m_pointerCallbacks->onDragEnd : empty;
+const PointerCallback* GUIElement::pointerCallback(PointerCallbackKind kind) const {
+    if (!m_pointerCallbacks) return nullptr;
+    const PointerCallback& cb = m_pointerCallbacks->callbacks[static_cast<size_t>(kind)];
+    return cb ? &cb : nullptr;
 }
 
-bool GUIElement::hasPointerCallbacks() const {
-    return m_pointerCallbacks && (m_pointerCallbacks->onPointerDown ||
-                                  m_pointerCallbacks->onPointerUp ||
-                                  m_pointerCallbacks->onPointerMove ||
-                                  m_pointerCallbacks->onWheel ||
-                                  m_pointerCallbacks->onHoverEnter ||
-                                  m_pointerCallbacks->onHoverLeave ||
-                                  m_pointerCallbacks->onDragStart ||
-                                  m_pointerCallbacks->onDragMove ||
-                                  m_pointerCallbacks->onDragEnd);
+void GUIElement::setOnPointerDown(PointerCallback callback) {
+    setPointerCallback(PointerCallbackKind::Down, std::move(callback));
 }
-
-void GUIElement::setOnPointerDown(PointerCallback callback) { ensurePointerCallbacks().onPointerDown = std::move(callback); }
-void GUIElement::setOnPointerUp(PointerCallback callback) { ensurePointerCallbacks().onPointerUp = std::move(callback); }
-void GUIElement::setOnPointerMove(PointerCallback callback) { ensurePointerCallbacks().onPointerMove = std::move(callback); }
-void GUIElement::setOnWheel(PointerCallback callback) { ensurePointerCallbacks().onWheel = std::move(callback); }
+void GUIElement::setOnPointerUp(PointerCallback callback) {
+    setPointerCallback(PointerCallbackKind::Up, std::move(callback));
+}
+void GUIElement::setOnPointerMove(PointerCallback callback) {
+    setPointerCallback(PointerCallbackKind::Move, std::move(callback));
+}
+void GUIElement::setOnWheel(PointerCallback callback) {
+    setPointerCallback(PointerCallbackKind::Wheel, std::move(callback));
+}
 void GUIElement::setOnHoverEnter(PointerCallback callback) {
-    ensurePointerCallbacks().onHoverEnter = std::move(callback);
-    if (hasOnHoverEnter() || hasOnHoverLeave()) m_manager.registerPointerHoverElement(this);
+    setPointerCallback(PointerCallbackKind::HoverEnter, std::move(callback));
 }
 void GUIElement::setOnHoverLeave(PointerCallback callback) {
-    ensurePointerCallbacks().onHoverLeave = std::move(callback);
-    if (hasOnHoverEnter() || hasOnHoverLeave()) m_manager.registerPointerHoverElement(this);
+    setPointerCallback(PointerCallbackKind::HoverLeave, std::move(callback));
 }
-void GUIElement::setOnDragStart(PointerCallback callback) { ensurePointerCallbacks().onDragStart = std::move(callback); }
-void GUIElement::setOnDragMove(PointerCallback callback) { ensurePointerCallbacks().onDragMove = std::move(callback); }
-void GUIElement::setOnDragEnd(PointerCallback callback) { ensurePointerCallbacks().onDragEnd = std::move(callback); }
 
-bool GUIElement::isPointerInputEligible() const {
-    if (m_isMarkedForDeletion) return false;
+bool GUIElement::isInteractive() const {
     for (const GUIElement* current = this; current; current = current->m_parent) {
-        if (!current->m_visible || !current->m_enabled) return false;
+        if (!current->m_visible || !current->m_enabled || current->m_isMarkedForDeletion) {
+            return false;
+        }
     }
     return true;
-}
-
-void GUIElement::updatePointerHover(bool hovered, int windowX, int windowY, uint32_t modifiers) {
-    if (hovered && !isPointerInputEligible()) hovered = false;
-    if (m_pointerHovered == hovered) return;
-    m_pointerHovered = hovered;
-    const SDL_Point local = toLocalCoords(windowX, windowY);
-    PointerEvent ev;
-    ev.windowX = windowX;
-    ev.windowY = windowY;
-    ev.localX = local.x;
-    ev.localY = local.y;
-    ev.modifiers = modifiers;
-    const PointerCallback& cb = hovered ? getOnHoverEnter() : getOnHoverLeave();
-    if (cb) {
-        cb(this, ev);
-    }
-}
-
-void GUIElement::clearPointerHoverRecursive() {
-    if (m_pointerHovered) {
-        int x = 0, y = 0;
-        m_manager.getMousePosition(x, y);
-        updatePointerHover(false, x, y, static_cast<uint32_t>(SDL_GetModState()));
-    }
-    for (auto& child : m_children) {
-        child->clearPointerHoverRecursive();
-    }
 }
 
 void GUIElement::clearHoverStateRecursive() {
     if (m_isHovered) {
         processHoverTooltip(false);
     }
-    if (m_pointerHovered) {
-        int x = 0, y = 0;
-        m_manager.getMousePosition(x, y);
-        updatePointerHover(false, x, y, static_cast<uint32_t>(SDL_GetModState()));
-    }
     for (auto& child : m_children) {
         child->clearHoverStateRecursive();
-    }
-}
-
-void GUIElement::clearHoverStateSilently() {
-    if (m_isHovered) {
-        processHoverTooltip(false);
-    }
-    m_pointerHovered = false;
-    for (auto& child : m_children) {
-        child->clearHoverStateSilently();
     }
 }
 
@@ -1216,9 +1107,12 @@ void GUIElement::markForDeletion() {
         return; // idempotent: count each element once
     }
     m_isMarkedForDeletion = true;
-    clearHoverStateRecursive();
-    if (hasMouseCapture()) {
-        releaseMouse();
+    if (!m_manager.isDestroying()) {
+        clearHoverStateRecursive();
+        m_manager.m_dispatcher.refreshHover();
+        if (hasMouseCapture()) {
+            releaseMouse();
+        }
     }
     m_manager.notifyDeletionPending();
 }
@@ -1438,6 +1332,70 @@ void GUIElement::fadeOutAndDelete(uint32_t durationMs, std::function<float(float
     }, std::move(easing));
 }
 
+namespace {
+
+Uint8 dialogTitleScale(Uint8 value, int numerator, int denominator) {
+    return static_cast<Uint8>((static_cast<int>(value) * numerator) / denominator);
+}
+
+SDL_Color dialogTitleShade(SDL_Color color, int numerator, int denominator) {
+    return SDL_Color{dialogTitleScale(color.r, numerator, denominator),
+                     dialogTitleScale(color.g, numerator, denominator),
+                     dialogTitleScale(color.b, numerator, denominator), color.a};
+}
+
+SDL_Color dialogTitleFill(const Style& style) {
+    if (style.fillColor) return *style.fillColor;
+    if (style.backgroundColor) return dialogTitleShade(*style.backgroundColor, 3, 4);
+    if (style.borderColor) return *style.borderColor;
+    return constants::kTitleBarColor;
+}
+
+SDL_Color dialogTitleLine(const Style& style, SDL_Color fill) {
+    if (style.borderColor) return *style.borderColor;
+    return dialogTitleShade(fill, 2, 3);
+}
+
+} // namespace
+
+void drawDialogTitleBar(SDL_Renderer* renderer, int x, int y, int w, int h,
+                        const Style& style) {
+    if (w <= 0 || h <= 0) return;
+    const SDL_Color fill = dialogTitleFill(style);
+    SetDrawColor(renderer, fill);
+    RenderFillRect(renderer, SDL_Rect{x, y, w, h});
+    const SDL_Color line = dialogTitleLine(style, fill);
+    SetDrawColor(renderer, line);
+    RenderLine(renderer, x, y + h, x + w, y + h);
+}
+
+void drawDialogTitleText(SDL_Renderer* renderer, GUIManager& manager,
+                         const Style& style, std::string_view title,
+                         int x, int y, int w, int h, int textPadding) {
+    if (title.empty() || w <= 0 || h <= 0) return;
+    auto font = resolveStyleFont(manager, style);
+    if (!font) return;
+    const SDL_Color color = style.textColor.value_or(constants::kDefaultTextColor);
+    auto texture = manager.getTextureManager().createTextureFromText(title, font, color);
+    if (!texture) return;
+    const int texW = TextureWidth(texture.get());
+    const int texH = TextureHeight(texture.get());
+    SDL_Rect dst{x + textPadding, y + (h - texH) / 2, texW, texH};
+    RenderTexture(renderer, texture.get(), dst);
+}
+
+void syncLabelTextColor(Label& label, const Style& style,
+                        std::optional<SDL_Color>& applied) {
+    const std::optional<SDL_Color> desired = style.textColor;
+    if (applied == desired) return;
+    if (desired) {
+        label.setTextColor(ElementState::Normal, *desired);
+    } else {
+        label.setStyle(ElementState::Normal, Style{});
+    }
+    applied = desired;
+}
+
 void drawBevelFrame(SDL_Renderer* renderer, SDL_Rect rect, int thickness, SDL_Color topLeftColor, SDL_Color bottomRightColor) {
     SetDrawColor(renderer, topLeftColor);
     RenderFillRect(renderer, SDL_Rect{rect.x, rect.y, rect.w, thickness});
@@ -1463,21 +1421,42 @@ void drawStyleBevel(SDL_Renderer* renderer, SDL_Rect rect, const Style& style) {
 }
 
 void GUIElement::drawBackgroundAndBorder(SDL_Renderer* renderer) {
-    const Style& style = getComposedStyleRef(m_state);
+    drawBackgroundAndBorder(renderer, 0, 0, 1.0f, false);
+}
+
+void GUIElement::drawBackgroundAndBorder(SDL_Renderer* renderer, int absX, int absY,
+                                         float opacity, bool explicitBorderOverridesBevel) {
+    const Style& baseStyle = getComposedStyleRef(m_state);
+    const float alphaFactor = clampOpacity(opacity);
+    Style adjusted;
+    const Style* stylePtr = &baseStyle;
+    if (alphaFactor < 1.0f) {
+        adjusted = styleWithOpacity(baseStyle, alphaFactor);
+        stylePtr = &adjusted;
+    }
+    const Style& style = *stylePtr;
     int radius = style.borderRadius.value_or(0);
-    SDL_FRect frect = SDLRectToFRect(0, 0, m_width, m_height);
+    SDL_FRect frect = SDLRectToFRect(absX, absY, m_width, m_height);
     float fradius = static_cast<float>(radius);
 
-    if (style.backgroundColor && style.backgroundColor->a > 0) {
-        drawRoundedFilledRect(renderer, frect, fradius, ColorToFColor(*style.backgroundColor));
+    if (alphaFactor > 0.0f) {
+        if (style.backgroundColor && style.backgroundColor->a > 0) {
+            drawRoundedFilledRect(renderer, frect, fradius, ColorToFColor(*style.backgroundColor));
+        }
+        if (style.texture.has_value()) {
+            SDL_Texture* texture = style.texture.value().get();
+            if (texture) {
+                ScopedTextureAlpha alphaGuard(texture, opacityToAlpha(alphaFactor));
+                drawRoundedTexturedRect(renderer, frect, fradius, texture);
+            }
+        }
     }
 
-    if (style.texture.has_value()) {
-        SDL_FRect texRect = SDLRectToFRect(0, 0, m_width, m_height);
-        drawRoundedTexturedRect(renderer, texRect, fradius, style.texture.value().get());
-    }
-
-    drawResolvedBorder(renderer, SDL_Rect{0, 0, m_width, m_height}, style, supportsBevel());
+    const bool hasPlainBorder = style.borderColor.has_value() &&
+                                style.borderWidth.has_value() && *style.borderWidth > 0;
+    const bool withBevel = supportsBevel() &&
+                           !(explicitBorderOverridesBevel && hasPlainBorder);
+    drawResolvedBorder(renderer, SDL_Rect{absX, absY, m_width, m_height}, style, withBevel);
 }
 
 void drawResolvedBorder(SDL_Renderer* renderer, SDL_Rect rect, const Style& style, bool withBevel) {
@@ -1574,18 +1553,20 @@ void GUIElement::onFocusLost() {
     markDirty();
 }
 
-GUIElement* GUIElement::findElementAt(int x, int y) {
+GUIElement* GUIElement::findElementAt(int x, int y) const {
     if (!m_visible || !contains(x, y)) {
         return nullptr;
     }
 
     for (auto it = m_children.rbegin(); it != m_children.rend(); ++it) {
-        if (auto* found = (*it)->findElementAt(x, y)) {
-            return found;
+        if (*it) {
+            if (auto* found = (*it)->findElementAt(x, y)) {
+                return found;
+            }
         }
     }
 
-    return this;
+    return const_cast<GUIElement*>(this);
 }
 
 // === Layout pass implementation ===
@@ -1632,12 +1613,15 @@ void GUIElement::setLayoutManager(std::unique_ptr<ILayoutManager> manager) {
 
 void GUIElement::layoutChildren() {
     // Guard re-entrant arrangement (a layout manager or widget setter that
-    // resizes the container from inside its own pass): defer via dirty flag.
+    // resizes the container from inside its own pass): skip nested passes.
     if (m_inLayoutArrange) {
-        m_layoutDirty = true;
         return;
     }
     m_inLayoutArrange = true;
+    struct ArrangeReset {
+        bool& flag;
+        ~ArrangeReset() { flag = false; }
+    } reset{m_inLayoutArrange};
     // Default pass: AnchorLayout arranges every child per its own Anchor
     // and recurses. Containers with internal geometry override this.
     if (m_layoutManager) {
@@ -1646,26 +1630,15 @@ void GUIElement::layoutChildren() {
         static AnchorLayout defaultLayout;
         defaultLayout.arrange(*this);
     }
-    m_inLayoutArrange = false;
 }
 
 void GUIElement::invalidateLayout() {
-    for (GUIElement* node = this; node != nullptr; node = node->m_parent) {
-        node->m_layoutDirty = true;
-    }
     GUIElement* root = this;
     while (root->m_parent) {
         root = root->m_parent;
     }
     if (root->m_isTopLevel) {
         m_manager.notifyLayoutDirty(root);
-    }
-}
-
-void GUIElement::clearLayoutDirtyRecursive() {
-    m_layoutDirty = false;
-    for (auto& child : m_children) {
-        child->clearLayoutDirtyRecursive();
     }
 }
 

@@ -98,15 +98,14 @@ protected:
 
 private:
     void clampCamera();
-    void applyCamera();
-    void applyViewChange(float oldCamX, float oldCamY, float oldZoom);
+    // Clamp, position content, sync Canvas2D transform and notify once if
+    // the effective camera/zoom differs from the last applied state.
+    void commitViewChange();
     [[nodiscard]] float clampZoom(float zoom) const;
-    Canvas2D* configureCanvasContent(Canvas2D* canvas);
     void syncCanvasContent();
     [[nodiscard]] bool isBackgroundTargetAt(int windowX, int windowY) const;
     void notifyCameraChanged();
-    static void makeTransparent(GUIElement* element);
-    static void makeCanvasTransparent(Canvas2D* canvas);
+    static void clearChrome(GUIElement* element);
 
     Panel* m_viewport = nullptr;
     GUIElement* m_content = nullptr;
@@ -116,6 +115,9 @@ private:
     float m_camX = 0.0f;
     float m_camY = 0.0f;
     float m_zoom = 1.0f;
+    float m_appliedCamX = 0.0f;
+    float m_appliedCamY = 0.0f;
+    float m_appliedZoom = 1.0f;
     float m_minZoom = 0.25f;
     float m_maxZoom = 8.0f;
     bool m_panByDragEnabled = true;

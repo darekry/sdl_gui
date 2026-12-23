@@ -51,29 +51,33 @@ public:
     // Semantic contextMenu(x, y) gesture: RMB-down and Menu / Shift+F10 share it.
     bool dispatchContextMenuAt(int x, int y);
 
+    // Recompute hover enter/leave from the last mouse position (called when
+    // an element hides/disables/deletes or a modal activates). Destructor
+    // path drops the dying subtree directly without a tree hit-test.
+    void refreshHover();
+    void dropHoveredSubtree(GUIElement* root);
+    void clearHoveredElements();
+
     // Pointer capture (delegated from GUIManager/GUIElement).
     void capture(GUIElement* owner, bool moveOutside = true, bool autoReleaseOnUp = true);
     void release();
     void releaseIfOwner(GUIElement* owner);
     [[nodiscard]] GUIElement* captureOwner() const;
     [[nodiscard]] const PointerCapture& pointerCapture() const { return m_capture; }
-    [[nodiscard]] bool pointerDragActive() const;
 
 private:
+    [[nodiscard]] GUIElement* targetElementAt(int x, int y, const GUIElement* modal) const;
     bool dispatchPointerBubbling(const SDL_Event& event, int x, int y,
                                  GUIElement* modal = nullptr);
-    void updateHoverCallbacks(int x, int y, GUIElement* modal = nullptr);
-    void updateCursorShapeForPosition(int x, int y);
+    void updateHoverCallbacks(int x, int y, GUIElement* modal, GUIElement* hit);
+    void updateCursorShapeForPosition(int x, int y, GUIElement* modal, GUIElement* hit);
     void applySystemCursor(CursorShape shape);
-    bool startPointerDrag(GUIElement* owner, const PointerEvent& base, int x, int y);
-    void cancelPointerDrag();
-    bool finishPointerDrag(GUIElement* owner, const PointerEvent& event);
-    [[nodiscard]] GUIElement* findDragTarget(int x, int y, GUIElement* modal = nullptr) const;
+    [[nodiscard]] static const PointerCallback* pointerCallbackForEvent(const GUIElement* element,
+                                                                        Uint32 type);
 
     GUIManager& m_manager;
     PointerCapture m_capture;
-    ElementHandle m_pointerDragOwner;
-    PointerEvent m_lastDragEvent;
+    std::vector<ElementHandle> m_hoveredElements;
     CursorShape m_appliedCursorShape = CursorShape::Default;
     SDL_Cursor* m_systemCursor = nullptr;
 };

@@ -257,13 +257,10 @@ struct ViewTransform {
     float offsetY = 0.0f;
 
     float effectiveScale() const noexcept;   // scale > 0 i skończone, inaczej 1.0
-    bool isIdentity() const noexcept;
+    static bool sameValue(float a, float b) noexcept;
+    CanvasTransform toCanvasTransform() const noexcept;           // wewnętrzna reprezentacja 2D
     SDL_FPoint worldToScreen(const SDL_FPoint& p) const noexcept;   // p * scale + offset
     SDL_FPoint screenToWorld(const SDL_FPoint& p) const noexcept;   // (p - offset) / scale
-    SDL_FPoint apply(const SDL_FPoint& p) const noexcept;           // alias worldToScreen
-    SDL_FPoint inverse(const SDL_FPoint& p) const noexcept;         // alias screenToWorld
-    ViewTransform compose(const ViewTransform& child) const noexcept; // this(child(p))
-    ViewTransform inverted() const noexcept;                         // screen -> world
 };
 ```
 
@@ -273,8 +270,8 @@ nieskończonego traktowane jest jako `1.0` przez `effectiveScale()`.
 `{z, -camX * z, -camY * z}` (przy `z == 1`: `screen = world - camera`).
 `Canvas2D::setViewTransform()` ustawia bazową transformację komend
 (`screen = ViewTransform(localTransform(p))`). `ViewTransform` ma jedną
-wspólną skalę dla obu osi (bez rotacji); `compose(child)` aplikuje `child`
-przed `this`.
+wspólną skalę dla obu osi (bez rotacji); wewnętrzny stos transformów
+`Canvas2D` używa `CanvasTransform` (`translateX/Y`, `scaleX/Y`, `compose`).
 
 ## SDLApp
 

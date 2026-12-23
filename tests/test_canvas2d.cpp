@@ -100,7 +100,7 @@ TEST_CASE("Canvas2D - component type and command retention", "[canvas2d]") {
     renderFrame(helper, manager);
     REQUIRE_FALSE(ptr->commandsDirty());
 
-    ptr->invalidateCommands();
+    ptr->markCommandsDirty();
     REQUIRE(ptr->commandsDirty());
 }
 
@@ -651,7 +651,7 @@ TEST_CASE("Canvas2D - onPaint callback", "[canvas2d]") {
     renderFrame(helper, manager);
     REQUIRE(paintCount == 4);
 
-    SECTION("setOnRebuild alias triggers the callback") {
+    SECTION("setOnPaint triggers the callback") {
         TestHelper helper2;
         GUIManager& manager2 = helper2.getManager();
         manager2.setTheme(Theme::createDefaultTheme());
@@ -663,7 +663,7 @@ TEST_CASE("Canvas2D - onPaint callback", "[canvas2d]") {
         manager2.addElement(std::move(reb));
 
         int rebuilds = 0;
-        p->setOnRebuild([&rebuilds](Canvas2D* c) {
+        p->setOnPaint([&rebuilds](Canvas2D* c) {
             ++rebuilds;
             c->clear();
             c->fillRect(0, 0, 10, 10, rgb(255, 0, 0));

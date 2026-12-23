@@ -1009,8 +1009,8 @@ TEST_CASE("ListView - Metadata selection and callbacks with id", "[list_view][me
             clickedRow = row;
             clickedId = id;
         });
-        ptr->setOnRowSelectionChangeWithId([&](ListView*, size_t row, const std::string& id) {
-            selectedRow = row;
+        ptr->setOnSelectionChangeWithId([&](StringGrid*, SelectionRange range, const std::string& id) {
+            selectedRow = range.start.row;
             selectedId = id;
         });
 

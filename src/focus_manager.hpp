@@ -34,11 +34,17 @@ public:
     [[nodiscard]] bool isInside(const GUIElement* element) const;
     [[nodiscard]] ElementHandle handle() const { return m_focus; }
 
-    // Saves the current focus; popScope(restore=true) hands it back (dead
-    // handles clear focus). ContextMenu pops with restore only when focus is
-    // still inside the menu, so an unrelated field keeps its focus.
-    void pushScope();
+    // Saves the current focus; popScope(restore=true) hands it back through
+    // the focus policy (dead/ineligible targets clear focus). Scopes may be
+    // tagged with an owner so closing/pruning restores only that owner's
+    // scope; ownerless scopes are the legacy GUIManager::pushFocusScope API.
+    void pushScope(GUIElement* owner = nullptr);
     void popScope(bool restore = true);
+    bool popScopeFor(GUIElement* owner, bool restore = true);
+    [[nodiscard]] bool hasScopeFor(const GUIElement* owner) const;
+    // Drops scopes whose tagged owner is dead/hidden/marked; a removed top
+    // scope restores its saved focus.
+    void pruneScopes();
 
     // Cleanup helpers: notify + drop when the target subtree is dead, or
     // silently reset a stale handle after destruction.
@@ -46,7 +52,13 @@ public:
     void prune();
 
 private:
+    struct Scope {
+        ElementHandle owner;
+        ElementHandle savedFocus;
+    };
+    void restoreSaved(ElementHandle saved);
+
     GUIManager& m_manager;
     ElementHandle m_focus;
-    std::vector<ElementHandle> m_scopes;
+    std::vector<Scope> m_scopes;
 };

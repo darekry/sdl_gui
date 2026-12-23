@@ -97,6 +97,33 @@ Orientation toOrientation(bool vertical) {
     return vertical ? Orientation::Vertical : Orientation::Horizontal;
 }
 
+GridRow toGridRow(const WidgetRowSpec& spec) {
+    GridRow row;
+    row.cells = spec.cells;
+    row.metadata = spec.metadata;
+    row.metadata.selected = false;
+    row.metadata.current = false;
+    return row;
+}
+
+ListView::Item toListViewItem(const WidgetRowSpec& spec) {
+    return makeListViewItem(spec.text, spec.metadata);
+}
+
+size_t findInitialSelection(const std::vector<WidgetRowSpec>& specs) {
+    for (size_t i = 0; i < specs.size(); ++i) {
+        if (specs[i].metadata.current && specs[i].metadata.enabled) {
+            return i;
+        }
+    }
+    for (size_t i = 0; i < specs.size(); ++i) {
+        if (specs[i].metadata.selected && specs[i].metadata.enabled) {
+            return i;
+        }
+    }
+    return SIZE_MAX;
+}
+
 }  // namespace
 
 std::pair<int, int> WidgetFactory::defaultSize(std::string_view type) {
@@ -210,27 +237,10 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
                 std::vector<GridRow> rows;
                 rows.reserve(p.gridRows.size());
                 for (const auto& spec : p.gridRows) {
-                    GridRow row;
-                    row.cells = spec.cells;
-                    row.metadata.id = spec.id;
-                    row.metadata.enabled = spec.enabled;
-                    row.metadata.selected = spec.selected;
-                    row.metadata.current = spec.current;
-                    row.metadata.backgroundColor = spec.backgroundColor;
-                    row.metadata.textColor = spec.textColor;
-                    row.metadata.icon = spec.icon;
-                    rows.push_back(std::move(row));
+                    rows.push_back(toGridRow(spec));
                 }
                 g->setRows(std::move(rows));
-                size_t selectedRow = SIZE_MAX;
-                for (size_t i = 0; i < p.gridRows.size(); ++i) {
-                    if (p.gridRows[i].current && p.gridRows[i].enabled) { selectedRow = i; break; }
-                }
-                if (selectedRow == SIZE_MAX) {
-                    for (size_t i = 0; i < p.gridRows.size(); ++i) {
-                        if (p.gridRows[i].selected && p.gridRows[i].enabled) { selectedRow = i; break; }
-                    }
-                }
+                const size_t selectedRow = findInitialSelection(p.gridRows);
                 if (selectedRow != SIZE_MAX && selectedRow < g->getRowCount()) {
                     g->setRowSelected(selectedRow, true);
                 }
@@ -245,16 +255,7 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
                 std::vector<ListView::Item> items;
                 items.reserve(p.listItems.size());
                 for (const auto& spec : p.listItems) {
-                    ListView::Item item;
-                    item.text = spec.text;
-                    item.metadata.id = spec.id;
-                    item.metadata.enabled = spec.enabled;
-                    item.metadata.selected = spec.selected;
-                    item.metadata.current = spec.current;
-                    item.metadata.backgroundColor = spec.backgroundColor;
-                    item.metadata.textColor = spec.textColor;
-                    item.metadata.icon = spec.icon;
-                    items.push_back(std::move(item));
+                    items.push_back(toListViewItem(spec));
                 }
                 lv->setItems(std::move(items));
             } else {
@@ -267,15 +268,7 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
                     lv->setSelectedRow(static_cast<size_t>(p.selectedIndex));
                 }
             } else {
-                size_t selectedRow = SIZE_MAX;
-                for (size_t i = 0; i < p.listItems.size(); ++i) {
-                    if (p.listItems[i].current && p.listItems[i].enabled) { selectedRow = i; break; }
-                }
-                if (selectedRow == SIZE_MAX) {
-                    for (size_t i = 0; i < p.listItems.size(); ++i) {
-                        if (p.listItems[i].selected && p.listItems[i].enabled) { selectedRow = i; break; }
-                    }
-                }
+                const size_t selectedRow = findInitialSelection(p.listItems);
                 if (selectedRow != SIZE_MAX && selectedRow < lv->getItemCount()) {
                     lv->setSelectedRow(selectedRow);
                 }
@@ -413,10 +406,10 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
                 items.reserve(p.listItems.size());
                 for (const auto& spec : p.listItems) {
                     ListDialogItem item;
-                    item.id = spec.id;
+                    item.id = spec.metadata.id;
                     item.text = spec.text;
-                    item.enabled = spec.enabled;
-                    item.current = spec.current;
+                    item.enabled = spec.metadata.enabled;
+                    item.current = spec.metadata.current;
                     items.push_back(std::move(item));
                 }
             } else if (!p.items.empty()) {

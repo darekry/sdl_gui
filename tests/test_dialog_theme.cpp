@@ -190,12 +190,12 @@ TEST_CASE("DialogBox - autoSize fits content and centers", "[dialog_theme]") {
         auto plain = DialogBox::createAlert(manager, "Hi!", "OK");
         DialogBox* plainRaw = plain.get();
         manager.addElement(std::move(plain));
-        plainRaw->fitToContent();
+        plainRaw->autoSize();
 
         auto titled = DialogBox::createWithTitle(manager, "T", "Hi!", {"OK"});
         DialogBox* titledRaw = titled.get();
         manager.addElement(std::move(titled));
-        titledRaw->fitToContent();
+        titledRaw->autoSize();
 
         REQUIRE(titledRaw->hasTitleBar());
         REQUIRE(titledRaw->getHeight() > plainRaw->getHeight());
@@ -268,8 +268,8 @@ TEST_CASE("FormDialog - theme, default/cancel ids and managed button rows", "[di
     raw->setCancelButton(8);
     REQUIRE(raw->getDefaultButtonId() == 7);
     REQUIRE(raw->getCancelButtonId() == 8);
-    raw->setDefaultButtonId(9);
-    raw->setCancelButtonId(10);
+    raw->setDefaultButton(9);
+    raw->setCancelButton(10);
     REQUIRE(raw->getDefaultButtonId() == 9);
     REQUIRE(raw->getCancelButtonId() == 10);
 

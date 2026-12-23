@@ -104,6 +104,10 @@ enum class CursorShape : uint8_t {
     Wait
 };
 
+class GUIElement;
+
+using PointerCallback = std::function<bool(GUIElement*, const PointerEvent&)>;
+
 class GUIElement {
 private:
     std::string tooltip;
@@ -234,51 +238,17 @@ public:
     void setOnRightClickCallback(OnRightClickCallback callback) { m_onRightClick = std::move(callback); }
     [[nodiscard]] bool hasOnRightClickCallback() const { return static_cast<bool>(m_onRightClick); }
 
-    // === Pointer gesture callbacks (Pillar 3) ===
+    // === Pointer gesture callbacks ===
     // Callback receives the element and a PointerEvent whose localX/localY are
     // relative to that element. Returning true consumes the event: further
     // bubbling to ancestors and the legacy handleEvent() propagation for that
     // event are skipped. Hover callbacks are notifications (return ignored).
-    using PointerEvent = ::PointerEvent;
-    using PointerButton = ::PointerButton;
-    using CursorShape = ::CursorShape;
-    using PointerEventType = ::PointerEvent;
-    using CursorShapeType = ::CursorShape;
-    using PointerCallback = std::function<bool(GUIElement*, const ::PointerEvent&)>;
-
     void setOnPointerDown(PointerCallback callback);
     void setOnPointerUp(PointerCallback callback);
     void setOnPointerMove(PointerCallback callback);
     void setOnWheel(PointerCallback callback);
     void setOnHoverEnter(PointerCallback callback);
     void setOnHoverLeave(PointerCallback callback);
-    void setOnDragStart(PointerCallback callback);
-    void setOnDragMove(PointerCallback callback);
-    void setOnDragEnd(PointerCallback callback);
-
-    [[nodiscard]] const PointerCallback& getOnPointerDown() const;
-    [[nodiscard]] const PointerCallback& getOnPointerUp() const;
-    [[nodiscard]] const PointerCallback& getOnPointerMove() const;
-    [[nodiscard]] const PointerCallback& getOnWheel() const;
-    [[nodiscard]] const PointerCallback& getOnHoverEnter() const;
-    [[nodiscard]] const PointerCallback& getOnHoverLeave() const;
-    [[nodiscard]] const PointerCallback& getOnDragStart() const;
-    [[nodiscard]] const PointerCallback& getOnDragMove() const;
-    [[nodiscard]] const PointerCallback& getOnDragEnd() const;
-
-    [[nodiscard]] bool hasOnPointerDown() const { return static_cast<bool>(getOnPointerDown()); }
-    [[nodiscard]] bool hasOnPointerUp() const { return static_cast<bool>(getOnPointerUp()); }
-    [[nodiscard]] bool hasOnPointerMove() const { return static_cast<bool>(getOnPointerMove()); }
-    [[nodiscard]] bool hasOnWheel() const { return static_cast<bool>(getOnWheel()); }
-    [[nodiscard]] bool hasOnHoverEnter() const { return static_cast<bool>(getOnHoverEnter()); }
-    [[nodiscard]] bool hasOnHoverLeave() const { return static_cast<bool>(getOnHoverLeave()); }
-    [[nodiscard]] bool hasOnDragStart() const { return static_cast<bool>(getOnDragStart()); }
-    [[nodiscard]] bool hasOnDragMove() const { return static_cast<bool>(getOnDragMove()); }
-    [[nodiscard]] bool hasOnDragEnd() const { return static_cast<bool>(getOnDragEnd()); }
-    [[nodiscard]] bool hasAnyDragCallback() const {
-        return hasOnDragStart() || hasOnDragMove() || hasOnDragEnd();
-    }
-    [[nodiscard]] bool hasPointerCallbacks() const;
 
     // Cursor shape requested while the pointer hovers this element. The
     // deepest non-Default shape in the hovered enabled chain wins.
@@ -385,10 +355,12 @@ public:
         return index < m_children.size() ? m_children[index].get() : nullptr;
     }
     size_t countDescendants() const;
-    GUIElement* findElementAt(int x, int y);
+    GUIElement* findElementAt(int x, int y) const;
     // m_visible AND every ancestor visible. Focus/eligibility use this so a
     // child of a hidden container is not treated as shown.
     [[nodiscard]] bool isEffectivelyVisible() const;
+    // Visible/enabled/unmarked along the whole ancestor chain.
+    [[nodiscard]] bool isInteractive() const;
 
     // Focus and Capture API
     virtual void onFocusGained();
@@ -434,17 +406,11 @@ protected:
     // TextInput/TextArea/StringGrid/ListView/ModalDialog too.
     bool dispatchEventHook(const SDL_Event& e);
 
-    // Pointer callback dispatch (EventDispatcher) and hover-state helpers.
-    [[nodiscard]] bool isPointerInputEligible() const;
-    void updatePointerHover(bool hovered, int windowX, int windowY, uint32_t modifiers);
-    void clearPointerHoverRecursive();
+    // Pointer callback dispatch (EventDispatcher) and legacy hover-state helper.
     void clearHoverStateRecursive();
-    // Modal activation: drop hover state without firing pointer callbacks.
-    void clearHoverStateSilently();
     // Called by setVisible() when m_visible changes (ModalDialog hooks it to
     // release/acquire modality promptly).
     virtual void onVisibilityChanged(bool /*visible*/) {}
-    [[nodiscard]] bool isPointerHovered() const { return m_pointerHovered; }
     // Render this element (and children) with the parent's clip. Does NOT
     // restore the clip at the end: every branch that changes it restores the
     // entry clip itself. GUIManager uses this directly for top-levels so a
@@ -486,30 +452,23 @@ protected:
     bool m_clip_children = true;
     std::array<DrawHook, 3> m_drawHooks{};
     EventHook m_eventHook;
+    enum class PointerCallbackKind : uint8_t {
+        Down = 0, Up, Move, Wheel, HoverEnter, HoverLeave, Count
+    };
     struct PointerCallbacks {
-        PointerCallback onPointerDown;
-        PointerCallback onPointerUp;
-        PointerCallback onPointerMove;
-        PointerCallback onWheel;
-        PointerCallback onHoverEnter;
-        PointerCallback onHoverLeave;
-        PointerCallback onDragStart;
-        PointerCallback onDragMove;
-        PointerCallback onDragEnd;
+        std::array<PointerCallback, static_cast<size_t>(PointerCallbackKind::Count)> callbacks{};
     };
     std::unique_ptr<PointerCallbacks> m_pointerCallbacks;
-    bool m_pointerHovered = false;
+    void setPointerCallback(PointerCallbackKind kind, PointerCallback callback);
+    [[nodiscard]] const PointerCallback* pointerCallback(PointerCallbackKind kind) const;
     CursorShape m_cursorShape = CursorShape::Default;
-    [[nodiscard]] PointerCallbacks& ensurePointerCallbacks();
     
     // === Layout data ===
     Anchor m_anchor;  // Anchor for responsive positioning (consumed by AnchorLayout)
     Dock m_dock = Dock::None;  // Dock edge (consumed by DockLayout)
     std::unique_ptr<ILayoutManager> m_layoutManager;  // null = default AnchorLayout
-    bool m_layoutDirty = false;
     bool m_inLayoutArrange = false;
     bool m_inSizeLayout = false;
-    void clearLayoutDirtyRecursive();
 
     virtual void draw(SDL_Renderer* renderer) { drawBackgroundAndBorder(renderer); }
 
@@ -531,6 +490,10 @@ protected:
     virtual bool wantsDirectRender() const { return false; }
     virtual void drawDirect([[maybe_unused]] SDL_Renderer* renderer) { /* no-op by default */ }
     void drawBackgroundAndBorder(SDL_Renderer* renderer);
+    // Shared chrome for direct renderers (Canvas2D): draw at abs position
+    // with combined opacity; optional explicit border overrides bevel.
+    void drawBackgroundAndBorder(SDL_Renderer* renderer, int absX, int absY,
+                                 float opacity, bool explicitBorderOverridesBevel = false);
 
     GUIManager& m_manager;
     ElementHandle m_lifetimeHandle;  // set by registerElement, see above
@@ -606,9 +569,19 @@ SDL_Color effectiveFillColor(const Style& style, SDL_Color fallback = {100, 100,
 // Used by GUIElement::setBevel and the layout parsers ("bevel" shorthand).
 void applyBevelToStyle(Style& style, BevelType type);
 
-inline void drawTitleBar(SDL_Renderer* renderer, int x, int y, int w, int h) {
-    SetDrawColor(renderer, constants::kTitleBarColor);
-    RenderFillRect(renderer, SDL_Rect{x, y, w, h});
-    SetDrawColor(renderer, constants::kTitleBarLineColor);
-    RenderLine(renderer, x, y + h, x + w, y + h);
-}
+class Label;
+
+// Shared themed dialog chrome: fill from style.fillColor (or a shaded
+// background / border / palette fallback), bottom line from style.borderColor.
+void drawDialogTitleBar(SDL_Renderer* renderer, int x, int y, int w, int h,
+                        const Style& style);
+// Draws a themed title text centered vertically in the title bar (used by
+// dialogs that keep the title as painted chrome, e.g. FormDialog).
+void drawDialogTitleText(SDL_Renderer* renderer, GUIManager& manager,
+                         const Style& style, std::string_view title,
+                         int x, int y, int w, int h, int textPadding = 8);
+// Applies style.textColor to a title Label only when it changed (one cached
+// optional instead of repeated comparisons); restores the theme color when
+// the dialog style carries none.
+void syncLabelTextColor(Label& label, const Style& style,
+                        std::optional<SDL_Color>& applied);

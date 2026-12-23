@@ -2,103 +2,18 @@
 #include "constants.hpp"
 #include "gui_manager.hpp"
 #include "theme.hpp"
+#include "text_layout.hpp"
+#include "render_helpers.hpp"
 
 #include "std.hpp"
 
 namespace canvas2d_detail {
 
-inline float clampOpacity(float opacity) {
-    if (opacity <= 0.0f) {
-        return 0.0f;
-    }
-    if (opacity >= 1.0f) {
-        return 1.0f;
-    }
-    return opacity;
-}
-
-inline Uint8 scaledAlpha(Uint8 base, float opacity) {
-    if (base == 0 || opacity <= 0.0f) {
-        return 0;
-    }
-    if (opacity >= 1.0f) {
-        return base;
-    }
-    const long v = std::lround(static_cast<double>(base) * static_cast<double>(opacity));
-    return static_cast<Uint8>(std::clamp<long>(v, 0, 255));
-}
-
-inline SDL_Color withOpacity(SDL_Color color, float opacity) {
-    color.a = scaledAlpha(color.a, opacity);
-    return color;
-}
-
-inline Uint8 opacityToAlpha(float opacity) {
-    if (opacity <= 0.0f) {
-        return 0;
-    }
-    if (opacity >= 1.0f) {
-        return 255;
-    }
-    return static_cast<Uint8>(std::lround(static_cast<double>(opacity) * 255.0));
-}
-
-struct ScopedTextureAlpha {
-    SDL_Texture* texture = nullptr;
-    Uint8 oldAlpha = 255;
-
-    ScopedTextureAlpha(SDL_Texture* tex, Uint8 alpha) {
-        if (!tex || alpha == 255) {
-            return;
-        }
-        texture = tex;
-        SDL_GetTextureAlphaMod(tex, &oldAlpha);
-        SDL_SetTextureAlphaMod(tex, alpha);
-    }
-    ~ScopedTextureAlpha() {
-        if (texture) {
-            SDL_SetTextureAlphaMod(texture, oldAlpha);
-        }
-    }
-    ScopedTextureAlpha(const ScopedTextureAlpha&) = delete;
-    ScopedTextureAlpha& operator=(const ScopedTextureAlpha&) = delete;
-};
-
-struct EntryClipGuard {
-    SDL_Renderer* renderer = nullptr;
-    bool enabled = false;
-    SDL_Rect rect{};
-
-    explicit EntryClipGuard(SDL_Renderer* r) : renderer(r) {
-        enabled = SDL_RenderClipEnabled(renderer);
-        if (enabled) {
-            SDL_GetRenderClipRect(renderer, &rect);
-        }
-    }
-    ~EntryClipGuard() {
-        SDL_SetRenderClipRect(renderer, enabled ? &rect : nullptr);
-    }
-    EntryClipGuard(const EntryClipGuard&) = delete;
-    EntryClipGuard& operator=(const EntryClipGuard&) = delete;
-};
-
-struct BlendModeGuard {
-    SDL_Renderer* renderer = nullptr;
-    SDL_BlendMode previous = SDL_BLENDMODE_BLEND;
-    bool restore = false;
-
-    explicit BlendModeGuard(SDL_Renderer* r) : renderer(r) {
-        restore = SDL_GetRenderDrawBlendMode(renderer, &previous);
-        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    }
-    ~BlendModeGuard() {
-        if (restore) {
-            SDL_SetRenderDrawBlendMode(renderer, previous);
-        }
-    }
-    BlendModeGuard(const BlendModeGuard&) = delete;
-    BlendModeGuard& operator=(const BlendModeGuard&) = delete;
-};
+using ::clampOpacity;
+using ::scaledAlpha;
+using ::withOpacity;
+using ::opacityToAlpha;
+using ::styleWithOpacity;
 
 inline SDL_FRect transformedRect(const CanvasTransform& transform, int absX, int absY,
                                  float x, float y, float w, float h) {
@@ -209,32 +124,6 @@ inline void drawStrokeRect(SDL_Renderer* renderer, const CanvasTransform& transf
     fillTransformedRect(renderer, transform, absX, absY, x, y + h - thickness, w, thickness, color);
     fillTransformedRect(renderer, transform, absX, absY, x, y + thickness, thickness, h - thickness * 2.0f, color);
     fillTransformedRect(renderer, transform, absX, absY, x + w - thickness, y + thickness, thickness, h - thickness * 2.0f, color);
-}
-
-inline Style styleWithOpacity(const Style& style, float opacity) {
-    Style adjusted = style;
-    if (adjusted.backgroundColor) {
-        adjusted.backgroundColor = withOpacity(*adjusted.backgroundColor, opacity);
-    }
-    if (adjusted.textColor) {
-        adjusted.textColor = withOpacity(*adjusted.textColor, opacity);
-    }
-    if (adjusted.borderColor) {
-        adjusted.borderColor = withOpacity(*adjusted.borderColor, opacity);
-    }
-    if (adjusted.borderColorOuterTopLeft) {
-        adjusted.borderColorOuterTopLeft = withOpacity(*adjusted.borderColorOuterTopLeft, opacity);
-    }
-    if (adjusted.borderColorOuterBottomRight) {
-        adjusted.borderColorOuterBottomRight = withOpacity(*adjusted.borderColorOuterBottomRight, opacity);
-    }
-    if (adjusted.borderColorInnerTopLeft) {
-        adjusted.borderColorInnerTopLeft = withOpacity(*adjusted.borderColorInnerTopLeft, opacity);
-    }
-    if (adjusted.borderColorInnerBottomRight) {
-        adjusted.borderColorInnerBottomRight = withOpacity(*adjusted.borderColorInnerBottomRight, opacity);
-    }
-    return adjusted;
 }
 
 } // namespace canvas2d_detail
@@ -381,58 +270,21 @@ ComponentType Canvas2D::getComponentTypeId() const {
     return ComponentType::Canvas2D;
 }
 
-void Canvas2D::drawChrome(SDL_Renderer* renderer, int absX, int absY, float opacity) {
-    const Style& style = getComposedStyleRef(m_state);
-    const SDL_FRect frect = SDLRectToFRect(absX, absY, m_width, m_height);
-    const float radius = static_cast<float>(style.borderRadius.value_or(0));
-
-    if (style.backgroundColor && style.backgroundColor->a > 0) {
-        const SDL_Color background = canvas2d_detail::withOpacity(*style.backgroundColor, opacity);
-        if (background.a > 0) {
-            drawRoundedFilledRect(renderer, frect, radius, ColorToFColor(background));
-        }
-    }
-
-    if (style.texture) {
-        SDL_Texture* texture = style.texture->get();
-        if (texture) {
-            canvas2d_detail::ScopedTextureAlpha alphaGuard(texture, canvas2d_detail::opacityToAlpha(opacity));
-            drawRoundedTexturedRect(renderer, frect, radius, texture);
-        }
-    }
-
-    const SDL_Rect rect{absX, absY, m_width, m_height};
-    // An explicit resolved border (borderColor + borderWidth > 0) overrides
-    // the theme-inherited bevel; the bevel remains the default chrome.
-    auto hasPlainBorder = [](const Style& s) {
-        return s.borderColor.has_value() && s.borderWidth.has_value() && *s.borderWidth > 0;
-    };
-    if (opacity >= 1.0f) {
-        drawResolvedBorder(renderer, rect, style,
-                           supportsBevel() && !hasPlainBorder(style));
-    } else {
-        const Style adjusted = canvas2d_detail::styleWithOpacity(style, opacity);
-        drawResolvedBorder(renderer, rect, adjusted,
-                           supportsBevel() && !hasPlainBorder(adjusted));
-    }
-}
-
 void Canvas2D::drawDirect(SDL_Renderer* renderer) {
     if (!renderer) {
         return;
     }
 
-    canvas2d_detail::EntryClipGuard clipGuard(renderer);
+    ScopedRenderClip clipGuard(renderer);
 
     if (!m_inPaintCallback && m_onPaint && m_commandsDirty) {
-        m_commandsDirty = false;
-        m_inPaintCallback = true;
         struct PaintGuard {
             bool& flag;
+            explicit PaintGuard(bool& f) : flag(f) { flag = true; }
             ~PaintGuard() { flag = false; }
         } paintGuard{m_inPaintCallback};
-        m_onPaint(this);
         m_commandsDirty = false;
+        m_onPaint(this);
     }
     m_commandsDirty = false;
 
@@ -443,28 +295,26 @@ void Canvas2D::drawDirect(SDL_Renderer* renderer) {
     const SDL_Point abs = getAbsolutePosition();
     const SDL_Rect elementRect{abs.x, abs.y, m_width, m_height};
     SDL_Rect baseClip = elementRect;
-    if (clipGuard.enabled) {
+    if (clipGuard.enabled()) {
         SDL_Rect intersection{};
-        if (SDL_GetRectIntersection(&elementRect, &clipGuard.rect, &intersection)) {
+        if (SDL_GetRectIntersection(&elementRect, &clipGuard.rect(), &intersection)) {
             baseClip = intersection;
         } else {
             baseClip = SDL_Rect{0, 0, 0, 0};
         }
     }
 
-    canvas2d_detail::BlendModeGuard blendGuard(renderer);
+    ScopedBlendMode blendGuard(renderer);
     SDL_SetRenderClipRect(renderer, &baseClip);
 
     const float effectiveOpacity = canvas2d_detail::clampOpacity(getEffectiveOpacity());
     if (effectiveOpacity > 0.0f) {
-        drawChrome(renderer, abs.x, abs.y, effectiveOpacity);
+        drawBackgroundAndBorder(renderer, abs.x, abs.y, effectiveOpacity, true);
 
         m_drawClipStack.clear();
         m_drawClipStack.push_back(baseClip);
         m_drawTransformStack.clear();
-        const float viewScale = m_viewTransform.effectiveScale();
-        m_drawTransformStack.push_back(CanvasTransform{
-            m_viewTransform.offsetX, m_viewTransform.offsetY, viewScale, viewScale});
+        m_drawTransformStack.push_back(m_viewTransform.toCanvasTransform());
 
         for (Command& command : m_commands) {
             const CanvasTransform transform = m_drawTransformStack.back();
@@ -538,7 +388,8 @@ void Canvas2D::drawDirect(SDL_Renderer* renderer) {
                         break;
                     }
 
-                    SharedFont font = m_manager.getFontManager().loadFont(resolvedFontPath, fontSize);
+                    SharedFont font = resolveStyleFont(m_manager, style, fontSize,
+                                                       resolvedFontPath);
                     if (!font) {
                         break;
                     }
@@ -569,7 +420,7 @@ void Canvas2D::drawDirect(SDL_Renderer* renderer) {
                         break;
                     }
                     const float blitOpacity = effectiveOpacity * canvas2d_detail::clampOpacity(command.opacity);
-                    canvas2d_detail::ScopedTextureAlpha alphaGuard(texture, canvas2d_detail::opacityToAlpha(blitOpacity));
+                    ScopedTextureAlpha alphaGuard(texture, canvas2d_detail::opacityToAlpha(blitOpacity));
                     RenderTexture(renderer, texture, dst);
                     break;
                 }
@@ -592,7 +443,7 @@ void Canvas2D::drawDirect(SDL_Renderer* renderer) {
                     if (dst.w <= 0.0f || dst.h <= 0.0f) {
                         break;
                     }
-                    canvas2d_detail::ScopedTextureAlpha alphaGuard(texture, canvas2d_detail::opacityToAlpha(opacity));
+                    ScopedTextureAlpha alphaGuard(texture, canvas2d_detail::opacityToAlpha(opacity));
                     RenderTexture(renderer, texture, dst);
                     break;
                 }

@@ -86,7 +86,7 @@ GUIElement* GUIManager::addElement(std::unique_ptr<GUIElement> element) {
         }
         // Modality starts as soon as an open modal becomes a top-level.
         if (raw_ptr->isModal()) {
-            notifyModalActivated(raw_ptr);
+            activateModal(raw_ptr);
         }
         return raw_ptr;
     }
@@ -121,7 +121,7 @@ std::unique_ptr<GUIElement> GUIManager::detachElement(GUIElement* element) {
                 (*it)->m_isMarkedForDeletion = false;
                 if (m_pendingDeletionCount > 0) --m_pendingDeletionCount;
             }
-            removeModalScope(element, true);
+            m_focusManager.popScopeFor(element, true);
             (*it)->m_isTopLevel = false;
             auto detached = std::move(*it);
             m_elements.erase(it);
@@ -237,9 +237,9 @@ void GUIManager::cleanup() {
     // queue releases without marking elements (per-frame restyles).
     m_styleRegistry.collectGarbage();
 
-    // Modal scopes whose dialog was marked/hidden/destroyed without close()
+    // Focus scopes whose owner was marked/hidden/destroyed without close()
     // are released here (the common close path already popped them promptly).
-    pruneModalScopes();
+    m_focusManager.pruneScopes();
 
     // Fast path: nothing was marked since the last cleanup. Focus/capture
     // handles are generational, so stale entries from clearChildren()/detach()
@@ -461,12 +461,16 @@ bool GUIManager::isFocusInside(const GUIElement* element) const {
     return m_focusManager.isInside(element);
 }
 
-void GUIManager::pushFocusScope() {
-    m_focusManager.pushScope();
+void GUIManager::pushFocusScope(GUIElement* owner) {
+    m_focusManager.pushScope(owner);
 }
 
 void GUIManager::popFocusScope(bool restore) {
     m_focusManager.popScope(restore);
+}
+
+bool GUIManager::popFocusScopeFor(GUIElement* owner, bool restore) {
+    return m_focusManager.popScopeFor(owner, restore);
 }
 
 AnimationManager* GUIManager::getAnimationManager() {
@@ -480,53 +484,36 @@ void GUIManager::setCursor(std::unique_ptr<Cursor> new_cursor) {
     }
 }
 
-void GUIManager::registerPointerHoverElement(GUIElement* element) {
-    if (!element) return;
-    const ElementHandle handle = getHandle(element);
-    if (!handle.valid()) return;
-    for (const ElementHandle& existing : m_pointerHoverElements) {
-        if (existing == handle) return;
-    }
-    m_pointerHoverElements.push_back(handle);
-}
-
-void GUIManager::unregisterPointerHoverElement(GUIElement* element) {
-    if (!element) return;
-    const ElementHandle handle = getHandle(element);
-    if (!handle.valid()) return;
-    auto it = std::remove(m_pointerHoverElements.begin(), m_pointerHoverElements.end(), handle);
-    m_pointerHoverElements.erase(it, m_pointerHoverElements.end());
-}
-
-CursorShape GUIManager::getCursorShapeAt(int x, int y) const {
-    GUIElement* hit = nullptr;
-    GUIElement* modal = getActiveModal();
+GUIElement* GUIManager::hitElementAt(int x, int y, const GUIElement* modal) const {
     if (modal) {
-        hit = modal->findElementAt(x, y);
-    } else {
-        for (auto it = m_elements.rbegin(); it != m_elements.rend(); ++it) {
-            if (auto* element = (*it)->findElementAt(x, y)) {
-                hit = element;
-                break;
-            }
-        }
+        return modal->findElementAt(x, y);
     }
-    for (GUIElement* current = hit; current; current = current->getParent()) {
-        if (modal && !isInSubtree(current, modal)) break;
-        if (!current->isPointerInputEligible() || !current->contains(x, y)) continue;
-        const CursorShape shape = current->getCursorShape();
-        if (shape != CursorShape::Default) return shape;
-    }
-    return CursorShape::Default;
-}
-
-GUIElement* GUIManager::findElementAt(int x, int y) {
     for (auto it = m_elements.rbegin(); it != m_elements.rend(); ++it) {
         if (auto* element = (*it)->findElementAt(x, y)) {
             return element;
         }
     }
     return nullptr;
+}
+
+CursorShape GUIManager::cursorShapeForHit(GUIElement* hit, int x, int y,
+                                          const GUIElement* modal) const {
+    for (GUIElement* current = hit; current; current = current->getParent()) {
+        if (modal && !isInSubtree(current, modal)) break;
+        if (!current->isInteractive() || !current->contains(x, y)) continue;
+        const CursorShape shape = current->getCursorShape();
+        if (shape != CursorShape::Default) return shape;
+    }
+    return CursorShape::Default;
+}
+
+CursorShape GUIManager::getCursorShapeAt(int x, int y) const {
+    const GUIElement* modal = getActiveModal();
+    return cursorShapeForHit(hitElementAt(x, y, modal), x, y, modal);
+}
+
+GUIElement* GUIManager::findElementAt(int x, int y) {
+    return hitElementAt(x, y, nullptr);
 }
 
 bool GUIManager::isElementAlive(GUIElement* element) const {
@@ -643,11 +630,18 @@ void GUIManager::notifyLayoutDirty(GUIElement* topLevel) {
     m_dirtyLayoutTopLevels.push_back(handle);
 }
 
-void GUIManager::flushLayout() {
-    if (m_layoutFlushDepth > 0) {
-        return;
+void GUIManager::runLayoutBatch(const std::vector<ElementHandle>& handles) {
+    for (const ElementHandle& handle : handles) {
+        GUIElement* top = resolveSlot(handle);
+        if (!top || !top->m_isTopLevel || top->isMarkedForDeletion()) {
+            continue;
+        }
+        top->updateLayout(m_windowWidth, m_windowHeight);
     }
-    if (m_dirtyLayoutTopLevels.empty()) {
+}
+
+void GUIManager::flushLayout() {
+    if (m_layoutFlushDepth > 0 || m_dirtyLayoutTopLevels.empty()) {
         return;
     }
     constexpr int kMaxLayoutPasses = 8;
@@ -655,25 +649,12 @@ void GUIManager::flushLayout() {
     for (int pass = 0; pass < kMaxLayoutPasses && !m_dirtyLayoutTopLevels.empty(); ++pass) {
         std::vector<ElementHandle> batch;
         batch.swap(m_dirtyLayoutTopLevels);
-        for (const ElementHandle& handle : batch) {
-            GUIElement* top = resolveSlot(handle);
-            if (!top || !top->m_isTopLevel || top->isMarkedForDeletion()) {
-                continue;
-            }
-            top->clearLayoutDirtyRecursive();
-            top->updateLayout(m_windowWidth, m_windowHeight);
-        }
+        runLayoutBatch(batch);
     }
-    if (!m_dirtyLayoutTopLevels.empty()) {
-        // Layout managers oscillated past the pass cap: drop pending flags so
-        // update()/render() always terminate and the next frame starts clean.
-        for (const ElementHandle& handle : m_dirtyLayoutTopLevels) {
-            if (GUIElement* top = resolveSlot(handle)) {
-                top->clearLayoutDirtyRecursive();
-            }
-        }
-        m_dirtyLayoutTopLevels.clear();
-    }
+    // Layout managers that oscillated past the pass cap must not keep the
+    // next frame looping: drop the pending queue so update()/render() always
+    // terminate and the next frame starts clean.
+    m_dirtyLayoutTopLevels.clear();
     m_layoutFlushDepth = 0;
 }
 
@@ -681,19 +662,16 @@ void GUIManager::relayoutNow() {
     if (m_layoutFlushDepth > 0) {
         return;
     }
+    std::vector<ElementHandle> handles;
+    handles.reserve(m_elements.size() + m_pendingElements.size());
+    for (const auto& element : m_elements) {
+        handles.push_back(element->lifetimeHandle());
+    }
+    for (const auto& element : m_pendingElements) {
+        handles.push_back(element->lifetimeHandle());
+    }
     m_layoutFlushDepth = 1;
-    for (const auto& element : m_elements) {
-        element->updateLayout(m_windowWidth, m_windowHeight);
-    }
-    for (const auto& element : m_pendingElements) {
-        element->updateLayout(m_windowWidth, m_windowHeight);
-    }
-    for (const auto& element : m_elements) {
-        element->clearLayoutDirtyRecursive();
-    }
-    for (const auto& element : m_pendingElements) {
-        element->clearLayoutDirtyRecursive();
-    }
+    runLayoutBatch(handles);
     m_dirtyLayoutTopLevels.clear();
     m_layoutFlushDepth = 0;
 }
@@ -711,109 +689,52 @@ bool GUIManager::isInSubtree(const GUIElement* element, const GUIElement* root) 
     return false;
 }
 
+void GUIManager::collectFocusableSubtree(GUIElement* root, bool includeRoot,
+                                         std::vector<GUIElement*>& out) const {
+    if (!root) return;
+    auto eligible = [](const GUIElement* element) {
+        return element && element->isEffectivelyVisible() && element->isEnabled() &&
+               !element->isMarkedForDeletion();
+    };
+    if (includeRoot) {
+        if (!eligible(root)) return;
+        if (root->canGetKeyboardFocus()) {
+            out.push_back(root);
+        }
+    }
+    auto visit = [&](auto&& self, GUIElement* parent) -> void {
+        for (const auto& child : parent->getChildren()) {
+            GUIElement* element = child.get();
+            if (!eligible(element)) continue;
+            if (element->canGetKeyboardFocus()) {
+                out.push_back(element);
+            }
+            self(self, element);
+        }
+    };
+    visit(visit, root);
+}
+
 void GUIManager::collectFocusableElements(std::vector<GUIElement*>& out) const {
     if (GUIElement* activeModal = getActiveModal()) {
         // Non-modal overlays do not trap focus; an active modal traps Tab
         // inside its subtree (descendants only, so the dialog root is not an
         // extra stop between the last and first control).
-        collectFocusableDescendants(activeModal, out);
+        collectFocusableSubtree(activeModal, false, out);
         return;
     }
-
-    std::function<void(GUIElement*)> collect = [&](GUIElement* element) {
-        // Ancestors are checked too: a child of a hidden parent must not be
-        // focusable (isVisible() only reports the element itself).
-        if (!element->isEffectivelyVisible()) return;
-        if (element->canGetKeyboardFocus()) {
-            out.push_back(element);
-        }
-        for (const auto& child : element->getChildren()) {
-            collect(child.get());
-        }
-    };
-
     for (const auto& element : m_elements) {
         if (!element->isOverlay()) {
-            collect(element.get());
+            collectFocusableSubtree(element.get(), true, out);
         }
     }
 }
 
-void GUIManager::collectFocusableDescendants(GUIElement* root,
-                                             std::vector<GUIElement*>& out) const {
-    if (!root) return;
-    for (const auto& child : root->getChildren()) {
-        GUIElement* element = child.get();
-        if (!element->isEffectivelyVisible() || !element->isEnabled() ||
-            element->isMarkedForDeletion()) {
-            continue;
-        }
-        if (element->canGetKeyboardFocus()) {
-            out.push_back(element);
-        }
-        collectFocusableDescendants(element, out);
-    }
-}
-
-GUIElement* GUIManager::firstFocusableDescendant(GUIElement* root) const {
-    if (!root) return nullptr;
-    for (const auto& child : root->getChildren()) {
-        GUIElement* element = child.get();
-        if (!element->isEffectivelyVisible() || !element->isEnabled() ||
-            element->isMarkedForDeletion()) {
-            continue;
-        }
-        if (element->canGetKeyboardFocus()) {
-            return element;
-        }
-        if (GUIElement* nested = firstFocusableDescendant(element)) {
-            return nested;
-        }
-    }
-    return nullptr;
-}
-
-bool GUIManager::hasModalScope(const GUIElement* modal) const {
-    if (!modal) return false;
-    for (const ModalScope& scope : m_modalScopes) {
-        if (resolve(scope.modal) == modal) return true;
-    }
-    return false;
-}
-
-void GUIManager::restoreModalFocus(ElementHandle saved) {
-    GUIElement* target = resolve(saved);
-    if (target && !target->isMarkedForDeletion() &&
-        target->isEnabled() && target->isEffectivelyVisible() &&
-        target->canGetKeyboardFocus()) {
-        m_focusManager.request(target);
-    } else {
-        m_focusManager.setMechanical(nullptr);
-    }
-}
-
-void GUIManager::removeModalScope(GUIElement* modal, bool restoreFocus) {
-    if (!modal) return;
-    const ElementHandle handle = getHandle(modal);
-    for (size_t i = m_modalScopes.size(); i-- > 0;) {
-        const bool matches = (handle.valid() && m_modalScopes[i].modal == handle) ||
-                             resolve(m_modalScopes[i].modal) == modal;
-        if (!matches) continue;
-        const ElementHandle saved = m_modalScopes[i].savedFocus;
-        const bool wasTop = (i + 1 == m_modalScopes.size());
-        m_modalScopes.erase(m_modalScopes.begin() + static_cast<std::ptrdiff_t>(i));
-        if (restoreFocus && wasTop) {
-            restoreModalFocus(saved);
-        }
-        return;
-    }
-}
-
-void GUIManager::notifyModalActivated(GUIElement* modal) {
+void GUIManager::activateModal(GUIElement* modal) {
     if (!modal || !modal->m_isTopLevel || !modal->isModal()) return;
-    if (hasModalScope(modal)) return;
+    if (m_focusManager.hasScopeFor(modal)) return;
 
-    m_modalScopes.push_back(ModalScope{getHandle(modal), m_focusManager.handle()});
+    m_focusManager.pushScope(modal);
     m_hoveredCursorShape = CursorShape::Default;
 
     // A background capture must not keep receiving blocked input.
@@ -823,15 +744,19 @@ void GUIManager::notifyModalActivated(GUIElement* modal) {
         }
     }
 
-    // Drop background hover state without firing pointer callbacks.
+    // Drop pointer hover silently and clear legacy tooltip hover on blocked
+    // background subtrees (no pointer callbacks while a modal is active).
+    m_dispatcher.clearHoveredElements();
     for (const auto& element : m_elements) {
         GUIElement* top = element.get();
         if (top && top != modal && !isInSubtree(top, modal)) {
-            top->clearHoverStateSilently();
+            top->clearHoverStateRecursive();
         }
     }
 
-    GUIElement* target = firstFocusableDescendant(modal);
+    std::vector<GUIElement*> focusables;
+    collectFocusableSubtree(modal, false, focusables);
+    GUIElement* target = focusables.empty() ? nullptr : focusables.front();
     if (!target) {
         target = modal;
     }
@@ -840,33 +765,9 @@ void GUIManager::notifyModalActivated(GUIElement* modal) {
     }
 }
 
-void GUIManager::notifyModalClosed(GUIElement* modal) {
-    removeModalScope(modal, true);
-}
-
-void GUIManager::notifyModalDestroyed(GUIElement* modal) {
-    if (m_isDestroying) return;
-    removeModalScope(modal, true);
-}
-
-void GUIManager::pruneModalScopes() {
-    if (m_modalScopes.empty()) return;
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (size_t i = m_modalScopes.size(); i-- > 0;) {
-            GUIElement* modal = resolve(m_modalScopes[i].modal);
-            if (modal && modal->isModal()) continue;
-            const ElementHandle saved = m_modalScopes[i].savedFocus;
-            const bool wasTop = (i + 1 == m_modalScopes.size());
-            m_modalScopes.erase(m_modalScopes.begin() + static_cast<std::ptrdiff_t>(i));
-            if (wasTop) {
-                restoreModalFocus(saved);
-            }
-            changed = true;
-            break;
-        }
-    }
+void GUIManager::deactivateModal(GUIElement* modal, bool restoreFocus) {
+    if (!modal || m_isDestroying) return;
+    m_focusManager.popScopeFor(modal, restoreFocus);
 }
 
 GUIElement* GUIManager::getActiveOverlay() const {

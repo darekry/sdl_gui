@@ -4,6 +4,7 @@
 #include "slider.hpp"
 #include "text_input.hpp"
 #include "sdl_deleters.hpp"
+#include "row_types.hpp"
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
@@ -48,27 +49,6 @@ struct VisibleRange {
     int endRow = 0;
     int startCol = 0;
     int endCol = 0;
-};
-
-struct CellMetadata {
-    std::optional<SDL_Color> backgroundColor = std::nullopt;
-    std::optional<SDL_Color> textColor = std::nullopt;
-    std::optional<std::string> icon = std::nullopt;
-};
-
-struct RowMetadata {
-    std::string id{};
-    bool enabled = true;
-    bool selected = false;
-    bool current = false;
-    std::optional<SDL_Color> backgroundColor = std::nullopt;
-    std::optional<SDL_Color> textColor = std::nullopt;
-    std::optional<std::string> icon = std::nullopt;
-};
-
-struct GridRow {
-    std::vector<std::string> cells;
-    RowMetadata metadata;
 };
 
 class StringGrid : public Panel {
@@ -270,18 +250,24 @@ private:
     void handleHeaderClick(int localX, int localY);
     void copySelectionToClipboard();
     
+    // One row record holds text, row metadata, per-cell metadata and text
+    // leases, so insert/remove/sort/resize move a row atomically. Row metadata
+    // selected/current are derived on read from the grid selection.
+    struct RowRecord {
+        std::vector<std::string> cells;
+        RowMetadata metadata;
+        std::vector<CellMetadata> cellMetadata;
+        std::vector<TextureManager::TextLease> textures;
+        TextureManager::TextLease headerTexture;
+    };
+
     // Data
-    std::vector<std::vector<std::string>> m_data;
-    std::vector<RowMetadata> m_rowMetadata;
-    std::vector<std::vector<CellMetadata>> m_cellMetadata;
+    std::vector<RowRecord> m_rows;
     std::vector<int> m_columnWidths;
     std::vector<std::string> m_columnHeaders;
 
-    // Text texture leases (mirror m_data / headers). Cleared whenever the
-    // backing text or the visual text parameters change.
-    std::vector<std::vector<TextureManager::TextLease>> m_cellTextures;
+    // Column-header text texture leases (row leases live in RowRecord).
     std::vector<TextureManager::TextLease> m_columnHeaderTextures;
-    std::vector<TextureManager::TextLease> m_rowHeaderTextures;
     TTF_Font* m_textTextureFont = nullptr;   // identity of the cached leases
     SDL_Color m_cellTextTextureColor{0, 0, 0, 0};
     SDL_Color m_headerTextTextureColor{0, 0, 0, 0};
@@ -346,9 +332,10 @@ private:
     // Metadata helpers
     void resetRowCellTextures(size_t row);
     void resetCellTextTexture(size_t row, size_t col);
-    void updateSelectionMetadata();
+    void emitSelectionChanged(const SelectionRange& range, const std::string& rowId);
     void clampSelectionToBounds();
-    bool isCellEnabled(size_t row, size_t col) const;
+    [[nodiscard]] bool isCellEnabled(size_t row, size_t col) const;
+    [[nodiscard]] bool rowInSelection(size_t row) const;
     [[nodiscard]] std::string_view rowIdAt(size_t row) const;
     [[nodiscard]] CellMetadata* cellMetadataAt(size_t row, size_t col);
     [[nodiscard]] const CellMetadata* cellMetadataAt(size_t row, size_t col) const;

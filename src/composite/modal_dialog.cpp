@@ -2,6 +2,7 @@
 #include "../button.hpp"
 #include "../gui_manager.hpp"
 #include "../sdl_rect_helpers.hpp"
+#include "../render_helpers.hpp"
 
 #include "std.hpp"
 
@@ -11,9 +12,7 @@ Button* findRoleButton(GUIElement* root, DialogButtonRole role) {
     if (!root) return nullptr;
     for (const auto& child : root->getChildren()) {
         if (auto* button = dynamic_cast<Button*>(child.get())) {
-            if (button->getDialogButtonRole() == role &&
-                button->isEnabled() && button->isEffectivelyVisible() &&
-                !button->isMarkedForDeletion()) {
+            if (button->getDialogButtonRole() == role && button->isInteractive()) {
                 return button;
             }
         }
@@ -34,7 +33,7 @@ ModalDialog::ModalDialog(GUIManager& manager, int x, int y, int width, int heigh
 }
 
 ModalDialog::~ModalDialog() {
-    m_manager.notifyModalDestroyed(this);
+    m_manager.deactivateModal(this);
 }
 
 void ModalDialog::close() {
@@ -42,7 +41,7 @@ void ModalDialog::close() {
     // so a second close() never double-pops focus.
     if (m_isOpen) {
         m_isOpen = false;
-        m_manager.notifyModalClosed(this);
+        m_manager.deactivateModal(this);
     }
     // Stop input immediately: the element is erased on the next cleanup(), but
     // until then handleEvent() must not route to its children (the old
@@ -67,11 +66,11 @@ void ModalDialog::onVisibilityChanged(bool visible) {
     if (!m_isOpen) return;
     if (visible) {
         if (isModal()) {
-            m_manager.notifyModalActivated(this);
+            m_manager.activateModal(this);
         }
     } else {
         // Hidden while still open: stop blocking and hand focus back.
-        m_manager.notifyModalClosed(this);
+        m_manager.deactivateModal(this);
     }
 }
 
@@ -80,23 +79,18 @@ void ModalDialog::renderOverlay(SDL_Renderer* renderer) {
         int width = 0, height = 0;
         m_manager.getWindowSize(width, height);
         if (width > 0 && height > 0) {
-            SDL_BlendMode previousBlend = SDL_BLENDMODE_NONE;
-            const bool hadBlend = SDL_GetRenderDrawBlendMode(renderer, &previousBlend);
             Uint8 r = 0, g = 0, b = 0, a = 255;
             const bool hadColor = SDL_GetRenderDrawColor(renderer, &r, &g, &b, &a);
-
-            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, m_scrimColor.r, m_scrimColor.g,
-                                   m_scrimColor.b, m_scrimColor.a);
-            const SDL_FRect scrim{0.0f, 0.0f, static_cast<float>(width),
-                                  static_cast<float>(height)};
-            SDL_RenderFillRect(renderer, &scrim);
-
+            {
+                ScopedBlendMode blendGuard(renderer);
+                SDL_SetRenderDrawColor(renderer, m_scrimColor.r, m_scrimColor.g,
+                                       m_scrimColor.b, m_scrimColor.a);
+                const SDL_FRect scrim{0.0f, 0.0f, static_cast<float>(width),
+                                      static_cast<float>(height)};
+                SDL_RenderFillRect(renderer, &scrim);
+            }
             if (hadColor) {
                 SDL_SetRenderDrawColor(renderer, r, g, b, a);
-            }
-            if (hadBlend) {
-                SDL_SetRenderDrawBlendMode(renderer, previousBlend);
             }
         }
     }

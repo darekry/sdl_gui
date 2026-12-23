@@ -55,6 +55,7 @@ ColorDialog::ColorDialog(GUIManager& manager, int x, int y, int width, int heigh
 
     auto titleLabel = std::make_unique<Label>(manager, 10, 5, title);
     titleLabel->setID("cd_title");
+    m_titleLabel = titleLabel.get();
     addChild(std::move(titleLabel));
 
     auto oldPreview = std::make_unique<Panel>(manager, 0, 0, 10, 10);
@@ -323,8 +324,15 @@ void ColorDialog::layoutChildren() {
 }
 
 void ColorDialog::draw(SDL_Renderer* renderer) {
-    drawTitleBar(renderer, m_x, m_y, m_width, m_titleBarHeight);
     Panel::draw(renderer);
+    if (m_titleBarHeight > 0) {
+        const Style& style = getComposedStyleRef(m_state);
+        drawDialogTitleBar(renderer, 0, 0, m_width, m_titleBarHeight, style);
+        drawResolvedBorder(renderer, SDL_Rect{0, 0, m_width, m_height}, style, supportsBevel());
+        if (m_titleLabel) {
+            syncLabelTextColor(*m_titleLabel, style, m_appliedTitleColor);
+        }
+    }
 }
 
 ComponentType ColorDialog::getComponentTypeId() const {

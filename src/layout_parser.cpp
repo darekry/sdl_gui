@@ -197,6 +197,25 @@ void LayoutParser::fillPropsFromNode(void* node, const std::string& type, Widget
         return out;
     };
 
+    auto parseRowMetadata = [this](void* rowNode) {
+        RowMetadata meta;
+        meta.id = getString(rowNode, "id", "");
+        meta.enabled = getBool(rowNode, "enabled", true);
+        meta.selected = getBool(rowNode, "selected", false);
+        meta.current = getBool(rowNode, "current", false);
+        if (hasNode(rowNode, "backgroundColor")) {
+            meta.backgroundColor = parseColor(getString(rowNode, "backgroundColor", ""));
+        }
+        if (hasNode(rowNode, "textColor")) {
+            meta.textColor = parseColor(getString(rowNode, "textColor", ""));
+        }
+        if (hasNode(rowNode, "icon")) {
+            std::string icon = getString(rowNode, "icon", "");
+            if (!icon.empty()) meta.icon = std::move(icon);
+        }
+        return meta;
+    };
+
     if (type == "Panel") {
         p.draggable = getBool(node, "draggable", false);
     } else if (type == "Button") {
@@ -264,27 +283,14 @@ void LayoutParser::fillPropsFromNode(void* node, const std::string& type, Widget
         }
         if (isArray(node, "rows")) {
             p.hasGridRows = true;
-            forEachInArray(node, "rows", [this, &p](void* rowNode) {
-                WidgetGridRowSpec row;
+            forEachInArray(node, "rows", [this, &p, &parseRowMetadata](void* rowNode) {
+                WidgetRowSpec row;
                 if (isArray(rowNode, "cells")) {
                     forEachInArray(rowNode, "cells", [this, &row](void* cellNode) {
                         row.cells.push_back(getDirectString(cellNode, ""));
                     });
                 }
-                row.id = getString(rowNode, "id", "");
-                row.enabled = getBool(rowNode, "enabled", true);
-                row.selected = getBool(rowNode, "selected", false);
-                row.current = getBool(rowNode, "current", false);
-                if (hasNode(rowNode, "backgroundColor")) {
-                    row.backgroundColor = parseColor(getString(rowNode, "backgroundColor", ""));
-                }
-                if (hasNode(rowNode, "textColor")) {
-                    row.textColor = parseColor(getString(rowNode, "textColor", ""));
-                }
-                if (hasNode(rowNode, "icon")) {
-                    std::string icon = getString(rowNode, "icon", "");
-                    if (!icon.empty()) row.icon = std::move(icon);
-                }
+                row.metadata = parseRowMetadata(rowNode);
                 p.gridRows.push_back(std::move(row));
             });
         }
@@ -373,24 +379,11 @@ void LayoutParser::fillPropsFromNode(void* node, const std::string& type, Widget
     } else if (type == "ListView") {
         if (hasNode(node, "rowHeight")) p.rowHeight = getInt(node, "rowHeight", 25);
         if (isArray(node, "items")) {
-            forEachInArray(node, "items", [this, &p](void* itemNode) {
-                WidgetListItemSpec item;
+            forEachInArray(node, "items", [this, &p, &parseRowMetadata](void* itemNode) {
+                WidgetRowSpec item;
                 item.text = getString(itemNode, "text", "");
                 if (item.text.empty()) item.text = getDirectString(itemNode, "");
-                item.id = getString(itemNode, "id", "");
-                item.enabled = getBool(itemNode, "enabled", true);
-                item.selected = getBool(itemNode, "selected", false);
-                item.current = getBool(itemNode, "current", false);
-                if (hasNode(itemNode, "backgroundColor")) {
-                    item.backgroundColor = parseColor(getString(itemNode, "backgroundColor", ""));
-                }
-                if (hasNode(itemNode, "textColor")) {
-                    item.textColor = parseColor(getString(itemNode, "textColor", ""));
-                }
-                if (hasNode(itemNode, "icon")) {
-                    std::string icon = getString(itemNode, "icon", "");
-                    if (!icon.empty()) item.icon = std::move(icon);
-                }
+                item.metadata = parseRowMetadata(itemNode);
                 if (!item.text.empty()) p.listItems.push_back(std::move(item));
             });
         } else if (hasNode(node, "items")) {
@@ -404,13 +397,11 @@ void LayoutParser::fillPropsFromNode(void* node, const std::string& type, Widget
         p.title = getString(node, "title", "");
         p.prompt = getString(node, "prompt", "");
         if (isArray(node, "items")) {
-            forEachInArray(node, "items", [this, &p](void* itemNode) {
-                WidgetListItemSpec item;
+            forEachInArray(node, "items", [this, &p, &parseRowMetadata](void* itemNode) {
+                WidgetRowSpec item;
                 item.text = getString(itemNode, "text", "");
                 if (item.text.empty()) item.text = getDirectString(itemNode, "");
-                item.id = getString(itemNode, "id", "");
-                item.enabled = getBool(itemNode, "enabled", true);
-                item.current = getBool(itemNode, "current", false);
+                item.metadata = parseRowMetadata(itemNode);
                 if (!item.text.empty()) p.listItems.push_back(std::move(item));
             });
         } else if (hasNode(node, "items")) {

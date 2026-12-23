@@ -5,26 +5,6 @@
 
 #include <SDL3/SDL.h>
 
-// Local 2D transform for Canvas2D commands: p' = p * scale + translate.
-// Nested pushes compose (parent transform applied after child transform).
-struct CanvasTransform {
-    float translateX = 0.0f;
-    float translateY = 0.0f;
-    float scaleX = 1.0f;
-    float scaleY = 1.0f;
-
-    [[nodiscard]] SDL_FPoint apply(const SDL_FPoint& p) const noexcept {
-        return {p.x * scaleX + translateX, p.y * scaleY + translateY};
-    }
-
-    [[nodiscard]] CanvasTransform compose(const CanvasTransform& child) const noexcept {
-        return {translateX + scaleX * child.translateX,
-                translateY + scaleY * child.translateY,
-                scaleX * child.scaleX,
-                scaleY * child.scaleY};
-    }
-};
-
 // Direct-render retaining 2D canvas widget.
 //
 // Background/border come from the Panel style (including bevel/radius). All
@@ -73,13 +53,11 @@ public:
     // dirty (first paint, clear(), command additions, markCommandsDirty()).
     // The callback may rebuild commands; the list is drawn in the same frame.
     void setOnPaint(PaintCallback callback);
-    void setOnRebuild(PaintCallback callback) { setOnPaint(std::move(callback)); }
     [[nodiscard]] bool hasOnPaintCallback() const { return static_cast<bool>(m_onPaint); }
 
     // Marks the command list dirty so the next paint invokes onPaint (if set).
     // Also marks the base element dirty for coherent GUIElement semantics.
     void markCommandsDirty();
-    void invalidateCommands() { markCommandsDirty(); }
     [[nodiscard]] bool commandsDirty() const { return m_commandsDirty; }
 
     ComponentType getComponentTypeId() const override;
@@ -138,7 +116,6 @@ private:
     };
 
     Command& appendCommand(CommandType type);
-    void drawChrome(SDL_Renderer* renderer, int absX, int absY, float opacity);
 
     std::vector<Command> m_commands;
     ViewTransform m_viewTransform{};

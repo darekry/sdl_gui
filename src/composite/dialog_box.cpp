@@ -4,43 +4,6 @@
 
 #include "std.hpp"
 
-namespace {
-
-Uint8 scaleChannel(Uint8 value, int numerator, int denominator) {
-    return static_cast<Uint8>((static_cast<int>(value) * numerator) / denominator);
-}
-
-SDL_Color shadeColor(SDL_Color color, int numerator, int denominator) {
-    return SDL_Color{scaleChannel(color.r, numerator, denominator),
-                     scaleChannel(color.g, numerator, denominator),
-                     scaleChannel(color.b, numerator, denominator), color.a};
-}
-
-SDL_Color dialogBoxTitleFill(const Style& style) {
-    if (style.fillColor) return *style.fillColor;
-    if (style.backgroundColor) return shadeColor(*style.backgroundColor, 3, 4);
-    if (style.borderColor) return *style.borderColor;
-    return constants::kTitleBarColor;
-}
-
-SDL_Color dialogBoxTitleLine(const Style& style, SDL_Color fill) {
-    if (style.borderColor) return *style.borderColor;
-    return shadeColor(fill, 2, 3);
-}
-
-void drawDialogBoxTitleBar(SDL_Renderer* renderer, int x, int y, int w, int h,
-                           const Style& style) {
-    if (w <= 0 || h <= 0) return;
-    const SDL_Color fill = dialogBoxTitleFill(style);
-    SetDrawColor(renderer, fill);
-    RenderFillRect(renderer, SDL_Rect{x, y, w, h});
-    const SDL_Color line = dialogBoxTitleLine(style, fill);
-    SetDrawColor(renderer, line);
-    RenderLine(renderer, x, y + h, x + w, y + h);
-}
-
-} // namespace
-
 // ============================================================================
 // Static factory methods
 // ============================================================================
@@ -237,18 +200,8 @@ void DialogBox::createTitleBar(std::string_view title) {
 
 void DialogBox::syncTitleLabelStyle() {
     if (!m_titleLabel) return;
-    const Style& dialogStyle = getComposedStyleRef(ElementState::Normal);
-    if (dialogStyle.textColor.has_value()) {
-        const Style& titleStyle = m_titleLabel->getComposedStyleRef(ElementState::Normal);
-        if (!m_titleLabelHasLocalColor || !titleStyle.textColor.has_value() ||
-            !(*titleStyle.textColor == *dialogStyle.textColor)) {
-            m_titleLabel->setTextColor(ElementState::Normal, *dialogStyle.textColor);
-            m_titleLabelHasLocalColor = true;
-        }
-    } else if (m_titleLabelHasLocalColor) {
-        m_titleLabel->setStyle(ElementState::Normal, Style{});
-        m_titleLabelHasLocalColor = false;
-    }
+    syncLabelTextColor(*m_titleLabel, getComposedStyleRef(ElementState::Normal),
+                       m_appliedTitleColor);
 }
 
 int DialogBox::messageTop() const {
@@ -258,7 +211,7 @@ int DialogBox::messageTop() const {
     return m_paddingTop * 2;
 }
 
-LayoutSize DialogBox::computePreferredSize() const {
+LayoutSize DialogBox::computePreferredSize(const SizeLimits& limits) const {
     LayoutSize natural = m_messageLabel ? m_messageLabel->getPreferredSize(-1)
                                         : LayoutSize{0, 0};
     int buttonStripWidth = 0;
@@ -278,11 +231,35 @@ LayoutSize DialogBox::computePreferredSize() const {
         const int maxContentWidth = std::max(1, viewportW - 40 - m_paddingLeft - m_paddingRight);
         contentWidth = std::min(contentWidth, maxContentWidth);
     }
+    if (limits.maxWidth > 0) {
+        const int maxContentWidth = std::max(1, limits.maxWidth - m_paddingLeft - m_paddingRight);
+        contentWidth = std::min(contentWidth, maxContentWidth);
+    }
 
-    const LayoutSize wrapped = m_messageLabel ? m_messageLabel->getPreferredSize(contentWidth)
+    int width = contentWidth + m_paddingLeft + m_paddingRight;
+    if (limits.minWidth > 0) {
+        width = std::max(width, limits.minWidth);
+    }
+    if (limits.maxWidth > 0) {
+        width = std::min(width, limits.maxWidth);
+    }
+    if (limits.minWidth > 0 && limits.maxWidth > 0 && limits.minWidth > limits.maxWidth) {
+        width = limits.minWidth;
+    }
+    // Re-wrap at the final content width (minWidth may have widened it).
+    const int finalContentWidth = std::max(1, width - m_paddingLeft - m_paddingRight);
+    const LayoutSize wrapped = m_messageLabel ? m_messageLabel->getPreferredSize(finalContentWidth)
                                               : LayoutSize{0, 0};
-    const int width = contentWidth + m_paddingLeft + m_paddingRight;
-    const int height = messageTop() + wrapped.height + m_contentGap + m_buttonHeight + m_paddingBottom;
+    int height = messageTop() + wrapped.height + m_contentGap + m_buttonHeight + m_paddingBottom;
+    if (limits.minHeight > 0) {
+        height = std::max(height, limits.minHeight);
+    }
+    if (limits.maxHeight > 0) {
+        height = std::min(height, limits.maxHeight);
+    }
+    if (limits.minHeight > 0 && limits.maxHeight > 0 && limits.minHeight > limits.maxHeight) {
+        height = limits.minHeight;
+    }
     return LayoutSize{width, height};
 }
 
@@ -317,7 +294,11 @@ void DialogBox::setTitle(std::string_view title) {
 }
 
 void DialogBox::autoSize() {
-    const LayoutSize preferred = computePreferredSize();
+    autoSize(SizeLimits{});
+}
+
+void DialogBox::autoSize(const SizeLimits& limits) {
+    const LayoutSize preferred = computePreferredSize(limits);
     m_autoSized = true;
     setSize(preferred.width, preferred.height);
     layoutChildren();
@@ -325,7 +306,11 @@ void DialogBox::autoSize() {
 }
 
 LayoutSize DialogBox::getPreferredSize() const {
-    return computePreferredSize();
+    return computePreferredSize(SizeLimits{});
+}
+
+LayoutSize DialogBox::getPreferredSize(const SizeLimits& limits) const {
+    return computePreferredSize(limits);
 }
 
 void DialogBox::setPaddings(int left, int top, int right, int bottom) {
@@ -404,7 +389,7 @@ void DialogBox::draw(SDL_Renderer* renderer) {
 
     if (m_hasTitleBar && m_titleBarHeight > 0) {
         const Style& style = getComposedStyleRef(m_state);
-        drawDialogBoxTitleBar(renderer, 0, 0, m_width, m_titleBarHeight, style);
+        drawDialogTitleBar(renderer, 0, 0, m_width, m_titleBarHeight, style);
         drawResolvedBorder(renderer, SDL_Rect{0, 0, m_width, m_height}, style, supportsBevel());
     }
 }

@@ -89,9 +89,10 @@ Gdy pasek jest włączony, rezerwuje 10 px szerokości na zawijaną treść
 (gutter); `setScrollbarVisible(false)` wyłącza pasek i zwalnia to miejsce.
 
 `setScrollbarVisible(true)` **wymusza** widoczność także bez overflow;
-`setScrollbarVisible(false)` wyłącza pasek całkowicie. API nie udostępnia
-powrotu do trybu automatycznego po ręcznym ustawieniu (domyślny stan startowy
-to auto). `getScrollRange()` zwraca maksymalne przesunięcie w pikselach
+`setScrollbarVisible(false)` wyłącza pasek całkowicie. Publiczne API bool
+mapuje się na tryby `Always`/`Hidden` (stan startowy `Auto`); API nie
+udostępnia powrotu do trybu automatycznego po ręcznym ustawieniu.
+`getScrollRange()` zwraca maksymalne przesunięcie w pikselach
 (0, gdy treść się mieści), `getScrollOffset()` bieżące przesunięcie z zakresu
 `0..range`; `setScrollOffset()` clampuje wartość. `getScrollbarTrackRect()` i
 `getScrollbarThumbRect()` zwracają prostokąty w koordynatach lokalnych widgetu
@@ -225,9 +226,9 @@ int main(int, char**) {
   `setSelection` liczy indeksy w znakach UTF-8, nie bajtach. Menu otwiera też
   klawisz Menu/Shift+F10, wybierany hit-testem pod kursorem.
 - **Zawijanie obejmuje wszystkie paragrafy** (każdy fragment między `\n`
-  zawijany osobno), wielokrotne spacje wewnątrz wiersza są zachowane, a zbyt
-  długie słowa są twardo łamane po znakach. `\r\n` traktowane jak pojedynczy
-  break.
+  zawijany osobno); wspólny helper `text_layout` (używany też przez `Label`)
+  zachowuje wielokrotne spacje/taby wewnątrz wiersza i twardo łamie zbyt
+  długie słowa po znakach. `\r\n` traktowane jak pojedynczy break.
 - **Kółko myszy i pasek przewijania** przewijają pionowo: kółko gdy wskaźnik
   jest nad obszarem (także w trybie zablokowanym), pasek przez przeciąganie
   uchwytu lub kliknięcie toru. `setScrollbarVisible(true)` wymusza widoczność

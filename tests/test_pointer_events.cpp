@@ -21,6 +21,35 @@ SDL_Event mouseWheelAt(TestHelper& helper, int x, int y, Sint32 deltaY, Sint32 d
     return e;
 }
 
+class CaptureProbe : public GUIElement {
+public:
+    CaptureProbe(GUIManager& manager, int x, int y, int w, int h)
+        : GUIElement(manager, x, y, w, h) {}
+    int moves = 0;
+    int lost = 0;
+    int lastX = 0;
+    int lastY = 0;
+
+    ComponentType getComponentTypeId() const override { return ComponentType::Unknown; }
+    void draw(SDL_Renderer*) override {}
+    bool handleSelf(const SDL_Event& e) override {
+        GUIElement::handleSelf(e);
+        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+            e.button.button == SDL_BUTTON_LEFT && contains(e.button.x, e.button.y)) {
+            captureMouse(true);
+            return true;
+        }
+        return false;
+    }
+    bool onDragMove(int x, int y) override {
+        ++moves;
+        lastX = x;
+        lastY = y;
+        return true;
+    }
+    void onMouseCaptureLost() override { ++lost; }
+};
+
 } // namespace
 
 TEST_CASE("Pointer callbacks - child to parent bubbling and local coordinates",
@@ -402,135 +431,98 @@ TEST_CASE("Pointer callbacks - hover enter/leave transitions", "[pointer_events]
     REQUIRE(events == std::vector<std::string>{"B-leave"});
 }
 
-TEST_CASE("Pointer drag callbacks - start/move/end via capture including outside bounds",
+TEST_CASE("PointerCapture - onDragMove moves outside bounds until LMB-up",
           "[pointer_events][drag]") {
     TestHelper helper;
     GUIManager& manager = helper.getManager();
 
-    auto elementOwned = std::make_unique<Panel>(manager, 50, 50, 100, 100);
-    Panel* element = elementOwned.get();
+    auto elementOwned = std::make_unique<CaptureProbe>(manager, 50, 50, 100, 100);
+    CaptureProbe* element = elementOwned.get();
     manager.addElement(std::move(elementOwned));
 
-    int starts = 0;
-    int moves = 0;
-    int ends = 0;
-    PointerEvent startEvent;
-    PointerEvent moveEvent;
-    PointerEvent endEvent;
-    element->setOnDragStart([&](GUIElement*, const PointerEvent& e) {
-        ++starts;
-        startEvent = e;
-        return false;
-    });
-    element->setOnDragMove([&](GUIElement*, const PointerEvent& e) {
-        ++moves;
-        moveEvent = e;
-        return false;
-    });
-    element->setOnDragEnd([&](GUIElement*, const PointerEvent& e) {
-        ++ends;
-        endEvent = e;
-        return false;
-    });
-
     manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 60, 70));
-    REQUIRE(starts == 1);
     REQUIRE(manager.getMouseCapture() == element);
-    REQUIRE(startEvent.button == PointerButton::Left);
-    REQUIRE(startEvent.windowX == 60);
-    REQUIRE(startEvent.windowY == 70);
-    REQUIRE(startEvent.localX == 10);
-    REQUIRE(startEvent.localY == 20);
+    REQUIRE(element->lost == 0);
 
-    // Move far outside the owner.
+    // Move far outside the owner: capture routes motion to onDragMove().
     manager.processEvent(helper.createMouseMotion(400, 300));
-    REQUIRE(moves == 1);
+    REQUIRE(element->moves == 1);
     REQUIRE(manager.getMouseCapture() == element);
-    REQUIRE(moveEvent.windowX == 400);
-    REQUIRE(moveEvent.windowY == 300);
-    REQUIRE(moveEvent.localX == 350);
-    REQUIRE(moveEvent.localY == 250);
+    REQUIRE(element->lastX == 400);
+    REQUIRE(element->lastY == 300);
 
     manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 400, 300));
-    REQUIRE(ends == 1);
     REQUIRE(manager.getMouseCapture() == nullptr);
-    REQUIRE(endEvent.button == PointerButton::Left);
-    REQUIRE(endEvent.windowX == 400);
-    REQUIRE(endEvent.localX == 350);
+    REQUIRE(element->lost == 1);
 
-    // No callbacks after end.
+    // No drag moves after auto-release.
     manager.processEvent(helper.createMouseMotion(410, 310));
     manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 410, 310));
-    REQUIRE(moves == 1);
-    REQUIRE(ends == 1);
+    REQUIRE(element->moves == 1);
+    REQUIRE(element->lost == 1);
 }
 
-TEST_CASE("Pointer drag callbacks - cancellation on hide/disable/delete/capture loss",
+TEST_CASE("PointerCapture - hide/disable/delete/release cancel drag cleanly",
           "[pointer_events][drag][cancel]") {
     TestHelper helper;
     GUIManager& manager = helper.getManager();
 
-    auto makeDraggable = [&](int x, int y, int& starts, int& moves, int& ends) {
-        auto owned = std::make_unique<Panel>(manager, x, y, 80, 80);
-        Panel* raw = owned.get();
-        raw->setOnDragStart([&](GUIElement*, const PointerEvent&) { ++starts; return false; });
-        raw->setOnDragMove([&](GUIElement*, const PointerEvent&) { ++moves; return false; });
-        raw->setOnDragEnd([&](GUIElement*, const PointerEvent&) { ++ends; return false; });
+    auto makeDraggable = [&](int x, int y) {
+        auto owned = std::make_unique<CaptureProbe>(manager, x, y, 80, 80);
+        CaptureProbe* raw = owned.get();
         manager.addElement(std::move(owned));
         return raw;
     };
 
     SECTION("hide cancels drag cleanly") {
-        int starts = 0, moves = 0, ends = 0;
-        Panel* el = makeDraggable(20, 20, starts, moves, ends);
+        CaptureProbe* el = makeDraggable(20, 20);
         manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 30, 30));
-        REQUIRE(starts == 1);
         REQUIRE(manager.getMouseCapture() == el);
         el->setVisible(false);
         REQUIRE(manager.getMouseCapture() == nullptr);
-        REQUIRE(ends == 1);
+        REQUIRE(el->lost == 1);
         manager.processEvent(helper.createMouseMotion(500, 500));
         manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 500, 500));
-        REQUIRE(moves == 0);
-        REQUIRE(ends == 1);
+        REQUIRE(el->moves == 0);
+        REQUIRE(el->lost == 1);
     }
 
     SECTION("disable cancels drag cleanly") {
-        int starts = 0, moves = 0, ends = 0;
-        Panel* el = makeDraggable(20, 20, starts, moves, ends);
+        CaptureProbe* el = makeDraggable(20, 20);
         manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 30, 30));
         el->setEnabled(false);
         REQUIRE(manager.getMouseCapture() == nullptr);
-        REQUIRE(ends == 1);
+        REQUIRE(el->lost == 1);
         manager.processEvent(helper.createMouseMotion(500, 500));
         manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 500, 500));
-        REQUIRE(moves == 0);
-        REQUIRE(ends == 1);
+        REQUIRE(el->moves == 0);
+        REQUIRE(el->lost == 1);
     }
 
     SECTION("mark for deletion cancels drag cleanly") {
-        int starts = 0, moves = 0, ends = 0;
-        Panel* el = makeDraggable(20, 20, starts, moves, ends);
+        CaptureProbe* el = makeDraggable(20, 20);
         manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 30, 30));
         el->markForDeletion();
         REQUIRE(manager.getMouseCapture() == nullptr);
-        REQUIRE(ends == 1);
-        manager.cleanup();
+        REQUIRE(el->lost == 1);
+        manager.processEvent(helper.createMouseMotion(500, 500));
         manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 500, 500));
-        REQUIRE(ends == 1);
+        REQUIRE(el->moves == 0);
+        REQUIRE(el->lost == 1);
+        manager.cleanup();
+        REQUIRE(manager.getMouseCapture() == nullptr);
     }
 
     SECTION("explicit releaseMouse cancels drag cleanly") {
-        int starts = 0, moves = 0, ends = 0;
-        Panel* el = makeDraggable(20, 20, starts, moves, ends);
+        CaptureProbe* el = makeDraggable(20, 20);
         manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 30, 30));
         el->releaseMouse();
         REQUIRE(manager.getMouseCapture() == nullptr);
-        REQUIRE(ends == 1);
+        REQUIRE(el->lost == 1);
         manager.processEvent(helper.createMouseMotion(500, 500));
         manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 500, 500));
-        REQUIRE(moves == 0);
-        REQUIRE(ends == 1);
+        REQUIRE(el->moves == 0);
+        REQUIRE(el->lost == 1);
     }
 }
 
@@ -556,17 +548,17 @@ TEST_CASE("Pointer callbacks - existing capture owner is not stolen and receives
 
     auto dragOwned = std::make_unique<Panel>(manager, 200, 10, 100, 100);
     Panel* drag = dragOwned.get();
-    int starts = 0;
-    drag->setOnDragStart([&](GUIElement*, const PointerEvent&) { ++starts; return false; });
+    int dragDowns = 0;
+    drag->setOnPointerDown([&](GUIElement*, const PointerEvent&) { ++dragDowns; return false; });
     manager.addElement(std::move(dragOwned));
 
     owner->captureMouse(true);
     REQUIRE(manager.getMouseCapture() == owner);
 
     // Pointer down on the other element while capture is held must route to
-    // the capture owner and must not start a new drag or steal capture.
+    // the capture owner and must not steal capture.
     manager.processEvent(mouseButton(helper, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, 250, 50));
-    REQUIRE(starts == 0);
+    REQUIRE(dragDowns == 0);
     REQUIRE(manager.getMouseCapture() == owner);
 
     manager.processEvent(helper.createMouseMotion(250, 50));

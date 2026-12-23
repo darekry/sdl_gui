@@ -21,8 +21,7 @@ form.setOnCommand([&](int id) { if (id == 1) form.end(0); });
 - `setTitle(std::string_view)` / `getTitle()` — tytuł paska 30 px (ustawiany też w konstruktorze; pusty tytuł = brak paska).
 - `end(result)` → `closeWithResult(result)`; `isClosed()`, `getResult()`.
 - **Default/Cancel role**: `setDefaultButton(int id)` / `setCancelButton(int id)`
-  (aliasy `setDefaultButtonId`/`setCancelButtonId`, gettery
-  `getDefaultButtonId()`/`getCancelButtonId()`) nadają zarejestrowanemu
+  (gettery `getDefaultButtonId()`/`getCancelButtonId()`) nadają zarejestrowanemu
   przyciskowi rolę `DialogButtonRole::Default`/`Cancel`; zmiana id zdejmuje
   rolę z poprzedniego przycisku. `Enter`/`KP_ENTER` aktywuje przycisk Default
   (`performClick()` → `on_command(id)`), `Esc` — Cancel; brak takiego
@@ -31,11 +30,10 @@ form.setOnCommand([&](int id) { if (id == 1) form.end(0); });
   buttonHeight = 28, buttonWidth = 90, spacing = 10)` tworzy przyciski o
   kolejnych id (od `firstId`) i zwraca ich listę; układa je wyśrodkowanym
   pasem `StackLayout`. `y < 0` przypina wiersz nad dolnym marginesem.
-  `layoutButtonRow(ids, y = -1, spacing = 10, sideMargin = 10)` /
-  `autoLayoutButtons(...)` robią to samo dla istniejących id (można wywołać
-  ponownie po `setSize`; `layoutChildren()` przelicza zarządzane wiersze
-  automatycznie). Elementy umieszczone jawnie poza wierszem zachowują swoje
-  recty.
+  `layoutButtonRow(ids, y = -1, spacing = 10, sideMargin = 10)` robi to samo
+  dla istniejących id (można wywołać ponownie po `setSize`; `layoutChildren()`
+  przelicza zarządzane wiersze automatycznie). Elementy umieszczone jawnie poza
+  wierszem zachowują swoje recty.
 - Tytuł rysowany jest jako pasek 30 px (pusty = brak paska). W
   przeciwieństwie do `DialogBox` formularz **nie jest przeciągalny**.
 - Style pochodzą z motywu (`ComponentType::FormDialog` — tło, obramowanie,

@@ -53,7 +53,7 @@ void ContextMenu::showAt(int x, int y) {
     // FocusScope push: remember where to return on hide. Skip when focus is
     // already inside (re-show while interacting keeps the original target).
     if (!m_focusScopePushed && !m_manager.isFocusInside(this)) {
-        m_manager.pushFocusScope();
+        m_manager.pushFocusScope(this);
         m_focusScopePushed = true;
     }
     positionMenu(x, y);
@@ -74,7 +74,7 @@ void ContextMenu::hide() {
     // text field the user kept typing in) is never touched. The saved handle
     // self-nulls when the target died, so restore degrades to a plain clear.
     if (m_focusScopePushed) {
-        m_manager.popFocusScope(m_manager.isFocusInside(this));
+        m_manager.popFocusScopeFor(this, m_manager.isFocusInside(this));
         m_focusScopePushed = false;
     }
     setVisible(false);

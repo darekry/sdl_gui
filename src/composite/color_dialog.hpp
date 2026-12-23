@@ -67,6 +67,8 @@ private:
 
     std::string m_title;
     int m_titleBarHeight = 30;
+    std::optional<SDL_Color> m_appliedTitleColor;
+    Label* m_titleLabel = nullptr;
 
     SDL_Color m_color;
     SDL_Color m_initial;

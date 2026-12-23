@@ -17,6 +17,7 @@
 //   - defaultSize(type): canonical default rect part, shared with EditorState.
 
 #include "component_type.hpp"
+#include "row_types.hpp"
 
 #include "std.hpp"
 
@@ -36,26 +37,13 @@ struct WidgetOptionSpec {
     bool selected = false;
 };
 
-struct WidgetListItemSpec {
-    std::string text;
-    std::string id;
-    bool enabled = true;
-    bool selected = false;
-    bool current = false;
-    std::optional<SDL_Color> backgroundColor;
-    std::optional<SDL_Color> textColor;
-    std::optional<std::string> icon;
-};
-
-struct WidgetGridRowSpec {
-    std::vector<std::string> cells;
-    std::string id;
-    bool enabled = true;
-    bool selected = false;
-    bool current = false;
-    std::optional<SDL_Color> backgroundColor;
-    std::optional<SDL_Color> textColor;
-    std::optional<std::string> icon;
+// Shared row specification for StringGrid rows, ListView items and
+// ListDialog items: one metadata representation (RowMetadata), parsed by one
+// layout-parser helper and converted by WidgetFactory.
+struct WidgetRowSpec {
+    std::string text;               // ListView / ListDialog item text
+    std::vector<std::string> cells; // StringGrid row cells
+    RowMetadata metadata;
 };
 
 struct WidgetProps {
@@ -118,8 +106,8 @@ struct WidgetProps {
     bool hasOptionSpacing = false, hasOptionMargins = false, hasOptionSizes = false;
 
     std::vector<std::string> items;
-    std::vector<WidgetListItemSpec> listItems;
-    std::vector<WidgetGridRowSpec> gridRows;
+    std::vector<WidgetRowSpec> listItems;
+    std::vector<WidgetRowSpec> gridRows;
     std::vector<WidgetTabSpec> tabs;
     std::vector<WidgetOptionSpec> options;
 };

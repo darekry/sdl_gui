@@ -89,10 +89,13 @@ using SelectionChangeCallback =
 | `void setItems(std::vector<ListDialogItem> items)` | Zastępuje listę; zaznacza pierwszy włączony element z `current`, a gdy go brak — pierwszy włączony |
 | `void addItem(ListDialogItem item)` | Dopisuje pozycję; `current` zaznacza nową pozycję, brak zaznaczenia wybiera pierwszy włączony |
 | `void clearItems()` | Czyści pozycje i zaznaczenie |
-| `const std::vector<ListDialogItem>& getItems() const` | Bieżące pozycje (z aktualizowaną flagą `current`) |
+| `std::vector<ListDialogItem> getItems() const` | Bieżące pozycje budowane po wartości z `ListView` (`id`, `text`, `enabled`, `current` wyliczone z zaznaczenia) |
 
-`current` jest synchronizowane z zaznaczeniem `ListView`; wyłączony element z
-`current` jest ignorowany. Puste `text` nie jest filtrowane w API C++.
+`ListDialog` nie utrzymuje lustrzanej kopii listy: źródłem prawdy jest
+`ListView` (`RowMetadata::id`/`enabled`, tekst i zaznaczenie). `current` w
+zwracanych pozycjach jest wyliczane z zaznaczonego wiersza; wyłączony element z
+`current` jest ignorowany przy `setItems`/`addItem`. Puste `text` nie jest
+filtrowane w API C++.
 
 ### Wybór i potwierdzenie
 
@@ -228,11 +231,9 @@ int main(int, char**) {
   typy `"ListDialog"` i `"ChoiceDialog"` z propsami `title`, `prompt`, `items`
   (lista obiektów `{text, id, enabled, current}` lub lista tekstów po
   przecinku) i `selectedIndex` (wybiera włączoną pozycję, oznaczając ją
-  `current`). `ListDialog::create` oraz fabryki C (`sdlgui_list_dialog_create`/
-  `sdlgui_choice_dialog_create`) dodają dialog jako top-level; tworzenie przez
-  `WidgetFactory` zwraca element, który trzeba dodać samodzielnie (`addElement`
-  lub drzewo parsera).
-- **C API**: `sdlgui_list_dialog_*` / `sdlgui_choice_dialog_create` (pełny
-  opis w [c_api.md](../c_api.md)).
+  `current`). `ListDialog::create` oraz fabryka C (`sdlgui_list_dialog_create`)
+  dodają dialog jako top-level; tworzenie przez `WidgetFactory` zwraca element,
+  który trzeba dodać samodzielnie (`addElement` lub drzewo parsera).
+- **C API**: `sdlgui_list_dialog_*` (pełny opis w [c_api.md](../c_api.md)).
 - Przykład C++: `examples/71_list_dialog.cpp`; przykład C:
   `examples/c/17_game_features.c`.

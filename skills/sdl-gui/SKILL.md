@@ -139,7 +139,7 @@ Running with a shared library outside system paths: `LD_LIBRARY_PATH=dist ./app`
 | Anchors do not respond to resize | Missing `handleResize` on `SDL_EVENT_WINDOW_RESIZED` (startup viewport comes from the constructor) |
 | Layout stale after show/hide/resize | Layout is automatic — ensure `update()`/`render()` runs (`flushLayout()`); do not call `relayout_now()` in loops |
 | Background reacts under a dialog | Dialog must be top-level, open and visible (`isModal()`); use `setScrimEnabled(true)` for a backdrop |
-| Pointer motion lost outside widget | Use `setOnDragStart/Move/End` (auto-capture) or `captureMouse(true)` + `onDragMove` |
+| Pointer motion lost outside widget | Use `captureMouse(true)` on LMB-down + virtual `onDragMove(x, y)` / `onMouseCaptureLost()` |
 | WorldView children do not zoom | `addWorldChild()` is 1:1 translated; use `createCanvasContent()` and draw in world coordinates |
 | ShaderPanel does not work | Requires GPU renderer: `SDLApp(title, w, h, false, GPU_VULKAN)` |
 

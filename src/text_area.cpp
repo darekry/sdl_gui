@@ -4,6 +4,8 @@
 #include "texture_manager.hpp"
 #include "utf8_utils.hpp"
 #include "constants.hpp"
+#include "text_layout.hpp"
+#include "render_helpers.hpp"
 
 #include "std.hpp"
 
@@ -36,11 +38,7 @@ std::string TextArea::getFontPath() const {
     if (!m_use_theme_font) {
         return m_font_path;
     }
-    const auto& style = getComposedStyleRef(m_state);
-    if (style.fontName.has_value()) {
-        return *style.fontName;
-    }
-    return constants::kDefaultFontPath;
+    return getComposedStyleRef(m_state).fontName.value_or(constants::kDefaultFontPath);
 }
 
 int TextArea::getFontSize() const {
@@ -48,10 +46,8 @@ int TextArea::getFontSize() const {
         return m_font_size;
     }
     const auto& style = getComposedStyleRef(m_state);
-    if (style.fontSize.has_value()) {
-        return *style.fontSize;
-    }
-    return kDefaultThemeFontSize;
+    return style.fontSize.value_or(
+        m_manager.getTheme().getDefaultStyle().fontSize.value_or(kDefaultThemeFontSize));
 }
 
 SharedFont TextArea::effectiveFont() {
@@ -62,11 +58,15 @@ SharedFont TextArea::effectiveFont() {
         m_resolved_font_size = size;
         m_needs_texture_update = true;
     }
-    return m_manager.getFontManager().loadFont(m_resolved_font_path, m_resolved_font_size);
+    const auto& style = getComposedStyleRef(m_state);
+    if (!m_use_theme_font) {
+        return resolveStyleFont(m_manager, style, m_font_size, m_font_path);
+    }
+    return resolveStyleFont(m_manager, style);
 }
 
 int TextArea::scrollbarGutter() const {
-    return m_scrollbar_enabled ? kScrollbarWidth : 0;
+    return m_scrollbarMode != ScrollbarMode::Hidden ? kScrollbarWidth : 0;
 }
 
 int TextArea::contentWidth() const {
@@ -83,13 +83,7 @@ int TextArea::scrollRangeForLayout(int lineHeight) const {
 }
 
 int TextArea::getScrollRange() const {
-    auto* self = const_cast<TextArea*>(this);
-    self->ensureLayout();
-    auto font = self->m_manager.getFontManager().loadFont(self->m_resolved_font_path, self->m_resolved_font_size);
-    if (!font) {
-        return 0;
-    }
-    return self->scrollRangeForLayout(TTF_GetFontHeight(font.get()));
+    return computeScrollbarGeometry().range;
 }
 
 int TextArea::getScrollOffset() const {
@@ -122,29 +116,15 @@ void TextArea::clampScroll() {
 }
 
 void TextArea::setScrollbarVisible(bool visible) {
-    const bool enabled = visible;
-    const bool forced = visible;
-    if (m_scrollbar_enabled != enabled || m_scrollbar_forced != forced) {
-        m_scrollbar_enabled = enabled;
-        m_scrollbar_forced = forced;
+    const ScrollbarMode mode = visible ? ScrollbarMode::Always : ScrollbarMode::Hidden;
+    if (m_scrollbarMode != mode) {
+        m_scrollbarMode = mode;
         markNeedsUpdate();
     }
 }
 
 bool TextArea::isScrollbarVisible() const {
-    auto* self = const_cast<TextArea*>(this);
-    self->ensureLayout();
-    if (!self->m_scrollbar_enabled) {
-        return false;
-    }
-    if (self->m_scrollbar_forced) {
-        return true;
-    }
-    auto font = self->m_manager.getFontManager().loadFont(self->m_resolved_font_path, self->m_resolved_font_size);
-    if (!font) {
-        return false;
-    }
-    return self->scrollRangeForLayout(TTF_GetFontHeight(font.get())) > 0;
+    return computeScrollbarGeometry().visible;
 }
 
 SDL_Rect TextArea::getScrollbarTrackRect() const {
@@ -153,27 +133,43 @@ SDL_Rect TextArea::getScrollbarTrackRect() const {
     return SDL_Rect{m_width - width - kScrollbarMargin, kScrollbarMargin, width, height};
 }
 
-SDL_Rect TextArea::getScrollbarThumbRect() const {
-    const SDL_Rect track = getScrollbarTrackRect();
-    if (track.h <= 0) {
-        return SDL_Rect{track.x, track.y, track.w, 0};
-    }
+TextArea::ScrollbarGeometry TextArea::computeScrollbarGeometry() const {
+    ScrollbarGeometry geometry;
     auto* self = const_cast<TextArea*>(this);
     self->ensureLayout();
-    auto font = self->m_manager.getFontManager().loadFont(self->m_resolved_font_path, self->m_resolved_font_size);
-    const int lineHeight = font ? TTF_GetFontHeight(font.get()) : 1;
-    const int total = std::max(1, self->contentHeight(lineHeight));
-    const int viewport = std::max(1, m_height - 2 * kTextPadding);
-    const int range = self->scrollRangeForLayout(lineHeight);
-    int thumbHeight = static_cast<int>((static_cast<int64_t>(track.h) * viewport) / total);
-    thumbHeight = std::clamp(thumbHeight, kScrollbarMinThumb, track.h);
-    if (range <= 0) {
-        return SDL_Rect{track.x, track.y, track.w, thumbHeight};
+    auto font = self->effectiveFont();
+    geometry.hasFont = static_cast<bool>(font);
+    geometry.lineHeight = font ? TTF_GetFontHeight(font.get()) : 1;
+    geometry.range = font ? scrollRangeForLayout(geometry.lineHeight) : 0;
+    geometry.track = getScrollbarTrackRect();
+
+    switch (m_scrollbarMode) {
+        case ScrollbarMode::Hidden: geometry.visible = false; break;
+        case ScrollbarMode::Always: geometry.visible = true; break;
+        case ScrollbarMode::Auto:
+        default: geometry.visible = font && geometry.range > 0; break;
     }
-    const int offset = std::clamp(-self->m_scroll_offset_y, 0, range);
-    const int travel = std::max(0, track.h - thumbHeight);
-    const int thumbY = track.y + static_cast<int>((static_cast<int64_t>(offset) * travel) / range);
-    return SDL_Rect{track.x, thumbY, track.w, thumbHeight};
+
+    if (geometry.track.h <= 0) {
+        geometry.thumb = SDL_Rect{geometry.track.x, geometry.track.y, geometry.track.w, 0};
+        return geometry;
+    }
+    const int total = std::max(1, self->contentHeight(geometry.lineHeight));
+    const int viewport = std::max(1, m_height - 2 * kTextPadding);
+    int thumbHeight = static_cast<int>((static_cast<int64_t>(geometry.track.h) * viewport) / total);
+    thumbHeight = std::clamp(thumbHeight, kScrollbarMinThumb, geometry.track.h);
+    int thumbY = geometry.track.y;
+    if (geometry.range > 0) {
+        const int offset = std::clamp(-self->m_scroll_offset_y, 0, geometry.range);
+        const int travel = std::max(0, geometry.track.h - thumbHeight);
+        thumbY += static_cast<int>((static_cast<int64_t>(offset) * travel) / geometry.range);
+    }
+    geometry.thumb = SDL_Rect{geometry.track.x, thumbY, geometry.track.w, thumbHeight};
+    return geometry;
+}
+
+SDL_Rect TextArea::getScrollbarThumbRect() const {
+    return computeScrollbarGeometry().thumb;
 }
 
 void TextArea::ensureLayout() {
@@ -240,15 +236,12 @@ void TextArea::setLocked(bool locked) {
     TextEditable::setLocked(locked);
     if (locked && !was) {
         m_isHovered = false;
-        m_locked_hovered = false;
         setState(ElementState::Normal);
         m_showCursor = false;
         // Read-only areas keep keyboard focus so scrolling/selection/copy work.
         if (hadFocus) {
             m_manager.requestFocus(this);
         }
-    } else if (!locked && was) {
-        m_locked_hovered = false;
     }
 }
 
@@ -390,17 +383,17 @@ void TextArea::draw(SDL_Renderer* renderer) {
     SDL_SetRenderClipRect(renderer, nullptr);
 
     if (isScrollbarVisible()) {
-        drawScrollbar(renderer, line_height);
+        drawScrollbar(renderer);
     }
 }
 
-void TextArea::drawScrollbar(SDL_Renderer* renderer, int line_height) {
-    (void)line_height;
-    const SDL_Rect track = getScrollbarTrackRect();
+void TextArea::drawScrollbar(SDL_Renderer* renderer) {
+    const ScrollbarGeometry geometry = computeScrollbarGeometry();
+    const SDL_Rect track = geometry.track;
     if (track.w <= 0 || track.h <= 0) {
         return;
     }
-    const SDL_Rect thumb = getScrollbarThumbRect();
+    const SDL_Rect thumb = geometry.thumb;
     const auto& style = getComposedStyleRef(m_state);
 
     SDL_Color track_color = style.borderColor.value_or(SDL_Color{128, 128, 128, 255});
@@ -408,29 +401,20 @@ void TextArea::drawScrollbar(SDL_Renderer* renderer, int line_height) {
     SDL_Color thumb_color = style.thumbColor.value_or(style.borderColor.value_or(SDL_Color{128, 128, 128, 255}));
     thumb_color.a = 255;
 
-    const SDL_Rect previous_clip = [&]() {
-        SDL_Rect r{0, 0, 0, 0};
-        if (SDL_RenderClipEnabled(renderer)) {
-            SDL_GetRenderClipRect(renderer, &r);
-        }
-        return r;
-    }();
-    const bool had_clip = SDL_RenderClipEnabled(renderer);
-
-    SDL_Rect clip = track;
-    SDL_SetRenderClipRect(renderer, &clip);
+    ScopedRenderClip clipGuard(renderer);
+    SDL_SetRenderClipRect(renderer, &track);
     SetDrawColor(renderer, track_color);
     RenderFillRect(renderer, track);
     SetDrawColor(renderer, thumb_color);
     RenderFillRect(renderer, thumb);
-    SDL_SetRenderClipRect(renderer, had_clip ? &previous_clip : nullptr);
 }
 
 bool TextArea::handleScrollbarMouseDown(const SDL_Event& e) {
-    if (!isScrollbarVisible()) {
+    const ScrollbarGeometry geometry = computeScrollbarGeometry();
+    if (!geometry.visible) {
         return false;
     }
-    const SDL_Rect track = getScrollbarTrackRect();
+    const SDL_Rect track = geometry.track;
     const auto abs_pos = getAbsolutePosition();
     const int x = static_cast<int>(e.button.x) - abs_pos.x;
     const int y = static_cast<int>(e.button.y) - abs_pos.y;
@@ -438,14 +422,8 @@ bool TextArea::handleScrollbarMouseDown(const SDL_Event& e) {
         return false;
     }
 
-    ensureLayout();
-    auto font = effectiveFont();
-    if (!font) {
-        return false;
-    }
-    const int line_height = TTF_GetFontHeight(font.get());
-    const int range = scrollRangeForLayout(line_height);
-    const SDL_Rect thumb = getScrollbarThumbRect();
+    const int range = geometry.range;
+    const SDL_Rect thumb = geometry.thumb;
 
     m_scrollbar_dragging = true;
     m_scrollbar_drag_start_y = static_cast<int>(e.button.y);
@@ -466,16 +444,12 @@ bool TextArea::handleScrollbarMouseDown(const SDL_Event& e) {
 }
 
 int TextArea::scrollOffsetFromThumbY(int mouseY) const {
-    const SDL_Rect track = getScrollbarTrackRect();
-    const SDL_Rect thumb = getScrollbarThumbRect();
-    const int travel = std::max(0, track.h - thumb.h);
+    const ScrollbarGeometry geometry = computeScrollbarGeometry();
+    const int travel = std::max(0, geometry.track.h - geometry.thumb.h);
     if (travel <= 0) {
         return m_scrollbar_drag_start_offset;
     }
-    auto* self = const_cast<TextArea*>(this);
-    auto font = self->effectiveFont();
-    const int line_height = font ? TTF_GetFontHeight(font.get()) : 1;
-    const int range = self->scrollRangeForLayout(line_height);
+    const int range = geometry.range;
     const int delta = mouseY - m_scrollbar_drag_start_y;
     const int offset = m_scrollbar_drag_start_offset +
                        static_cast<int>((static_cast<int64_t>(delta) * range) / travel);
@@ -488,16 +462,9 @@ bool TextArea::handleSelf(const SDL_Event& e) {
     }
 
     const bool locked = m_locked;
-    if (locked) {
-        // Read-only areas still track pointer position for wheel scrolling,
-        // but never update base hover/press state (locked hover stays false).
-        if (e.type == SDL_EVENT_MOUSE_MOTION) {
-            m_locked_hovered = contains(static_cast<int>(e.motion.x), static_cast<int>(e.motion.y));
-        } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-            m_locked_hovered = contains(static_cast<int>(e.button.x), static_cast<int>(e.button.y));
-        }
-    } else {
-        // Base owns hover/press state (position from the event).
+    if (!locked) {
+        // Base owns hover/press state (position from the event). Read-only
+        // areas intentionally skip it so m_isHovered stays false.
         GUIElement::handleSelf(e);
     }
 
@@ -550,7 +517,13 @@ bool TextArea::handleSelf(const SDL_Event& e) {
     }
 
     if (e.type == SDL_EVENT_MOUSE_WHEEL) {
-        const bool over = locked ? m_locked_hovered : m_isHovered;
+        bool over = m_isHovered;
+        if (locked) {
+            int mouseX = 0;
+            int mouseY = 0;
+            m_manager.getMousePosition(mouseX, mouseY);
+            over = contains(mouseX, mouseY);
+        }
         if (over) {
             ensureLayout();
             auto font = effectiveFont();
@@ -873,164 +846,13 @@ void TextArea::recalculateLines() {
         return;
     }
 
-    // Split raw text into paragraphs (preserve empty lines, handle \r\n)
-    std::vector<std::string> paragraphs;
-    size_t start = 0;
-    while (true) {
-        size_t nl = m_text.find('\n', start);
-        std::string part =
-            (nl == std::string::npos) ? m_text.substr(start) : m_text.substr(start, nl - start);
-        if (!part.empty() && part.back() == '\r') {
-            part.pop_back();
-        }
-        paragraphs.push_back(std::move(part));
-        if (nl == std::string::npos) {
-            break;
-        }
-        start = nl + 1;
-    }
-
-    if (!m_wordWrap) {
-        m_lines = std::move(paragraphs);
-        if (m_lines.empty()) {
-            m_lines.emplace_back("");
-        }
-        return;
-    }
-
     auto font = effectiveFont();
     if (!font) {
-        m_lines = std::move(paragraphs);
+        m_lines = text_layout::splitLines(m_text);
         return;
     }
-    int avail = contentWidth();
-    if (avail <= 0) {
-        m_lines = std::move(paragraphs);
-        return;
-    }
-
-    auto textWidth = [&](const std::string& s) {
-        int w = 0;
-        TTF_GetStringSize(font.get(), s.c_str(), s.length(), &w, nullptr);
-        return w;
-    };
-
-    for (const std::string& para : paragraphs) {
-        if (para.empty()) {
-            m_lines.emplace_back("");
-            continue;
-        }
-        if (textWidth(para) <= avail) {
-            m_lines.push_back(para);
-            continue;
-        }
-        // Greedy wrap preserving all spaces: tokens = words + gaps
-        // Walk the paragraph splitting on ' ' but keeping gap strings.
-        size_t i = 0;
-        std::string current;
-        const size_t n = para.size();
-        while (i < n) {
-            // Collect gap (spaces)
-            size_t gapStart = i;
-            while (i < n && para[i] == ' ') {
-                ++i;
-            }
-            std::string gap = para.substr(gapStart, i - gapStart);
-            // Collect word (non-spaces)
-            size_t wordStart = i;
-            while (i < n && para[i] != ' ') {
-                ++i;
-            }
-            std::string word = para.substr(wordStart, i - wordStart);
-            if (word.empty()) {
-                // Trailing spaces: append if fits, else push line
-                std::string test = current + gap;
-                if (textWidth(test) <= avail) {
-                    current = std::move(test);
-                } else {
-                    if (!current.empty()) {
-                        m_lines.push_back(current);
-                    }
-                    current.clear();
-                    // trailing gap beyond width is dropped
-                }
-                break;
-            }
-            if (current.empty()) {
-                // Line start: drop leading gap, place word (hard-break if needed)
-                if (textWidth(word) <= avail) {
-                    current = word;
-                } else {
-                    // Hard-break a too-long word by chars
-                    size_t charOff = 0;
-                    size_t totalChars = utf8::charCount(word);
-                    while (charOff < totalChars) {
-                        // binary search max fitting prefix
-                        size_t lo = 1, hi = totalChars - charOff, best = 1;
-                        while (lo <= hi) {
-                            size_t mid = lo + (hi - lo) / 2;
-                            std::string cand = utf8::substrChars(word, charOff, mid);
-                            if (textWidth(cand) <= avail) {
-                                best = mid;
-                                lo = mid + 1;
-                            } else {
-                                hi = mid - 1;
-                            }
-                        }
-                        std::string chunk = utf8::substrChars(word, charOff, best);
-                        charOff += best;
-                        if (charOff < totalChars) {
-                            m_lines.push_back(chunk);
-                        } else {
-                            current = chunk;
-                        }
-                        if (best == 0) {
-                            break; // safety
-                        }
-                    }
-                }
-            } else {
-                std::string test = current + gap + word;
-                if (textWidth(test) <= avail) {
-                    current = std::move(test);
-                } else {
-                    m_lines.push_back(current);
-                    // new line starts with word (gap collapsed at line break)
-                    if (textWidth(word) <= avail) {
-                        current = word;
-                    } else {
-                        current.clear();
-                        size_t charOff = 0;
-                        size_t totalChars = utf8::charCount(word);
-                        while (charOff < totalChars) {
-                            size_t lo = 1, hi = totalChars - charOff, best = 1;
-                            while (lo <= hi) {
-                                size_t mid = lo + (hi - lo) / 2;
-                                std::string cand = utf8::substrChars(word, charOff, mid);
-                                if (textWidth(cand) <= avail) {
-                                    best = mid;
-                                    lo = mid + 1;
-                                } else {
-                                    hi = mid - 1;
-                                }
-                            }
-                            std::string chunk = utf8::substrChars(word, charOff, best);
-                            charOff += best;
-                            if (charOff < totalChars) {
-                                m_lines.push_back(chunk);
-                            } else {
-                                current = chunk;
-                            }
-                            if (best == 0) {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        m_lines.push_back(current);
-    }
+    const int wrapWidth = m_wordWrap ? contentWidth() : 0;
+    m_lines = text_layout::computeMetrics(m_text, font.get(), wrapWidth).lines;
     if (m_lines.empty()) {
         m_lines.emplace_back("");
     }

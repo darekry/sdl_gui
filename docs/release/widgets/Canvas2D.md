@@ -51,10 +51,8 @@ Typ widgetu: `ComponentType::Canvas2D` (`componentTypeFromString("Canvas2D")`).
 | `size_t getCommandCount() const` | Liczba komend w liście |
 | `bool hasCommands() const` | Czy lista jest niepusta |
 | `void markCommandsDirty()` | Oznacza listę komend jako brudną (i element do przerysowania) |
-| `void invalidateCommands()` | Alias `markCommandsDirty()` |
 | `bool commandsDirty() const` | Czy lista jest brudna (pierwsze malowanie, `clear()`, dodanie komendy, `markCommandsDirty()`) |
-| `void setOnPaint(PaintCallback callback)` | Rejestruje hook przebudowy listy (`std::function<void(Canvas2D*)>`); pusty callback usuwa |
-| `void setOnRebuild(PaintCallback callback)` | Alias `setOnPaint` |
+| `void setOnPaint(PaintCallback callback)` | Rejestruje hook przebudowy listy (`std::function<void(Canvas2D*)>`); pusty callback usuwa, aliasy nie istnieją |
 | `bool hasOnPaintCallback() const` | Czy hook jest ustawiony |
 
 ### Komendy rysowania
@@ -108,8 +106,7 @@ struct ViewTransform {
     float scale = 1.0f;
     float offsetX = 0.0f;
     float offsetY = 0.0f;
-    // effectiveScale(), isIdentity(), worldToScreen(), screenToWorld(),
-    // apply(), inverse(), compose(child), inverted()
+    // effectiveScale(), worldToScreen(), screenToWorld(), toCanvasTransform()
 };
 ```
 
@@ -129,8 +126,10 @@ wspólną skalę (bez rotacji); `scale <= 0`/nieskończone traktowane jest jako
 `1.0` (efektywna skala). `getViewTransform()` i `clearViewTransform()` są
 przydatne przy synchronizacji z kamerą (np. `WorldView`).
 
-Typ i operacje (`worldToScreen`/`screenToWorld`/`compose`/`inverted`) są
+Typ i operacje (`worldToScreen`/`screenToWorld`/`toCanvasTransform`) są
 wspólne z `WorldView` — pełny opis w [resources.md](../resources.md#viewtransform).
+`ViewTransform` nie ma dodatkowych metod złożeniowych ani `isIdentity()`; stos
+`Canvas2D` używa wewnętrznie `CanvasTransform`.
 
 **Ograniczenia**: `text` nie jest re-rasteryzowany pod nowy rozmiar — tekstura
 fontu jest skalowana (przy dużym zoomie może być rozmyta); grubość linii
@@ -160,7 +159,7 @@ na nowo, a wynik zostanie narysowany w tej samej klatce. Po callbacku flaga
 brudności jest czyszczona, więc callback nie jest wołany co ramkę.
 
 Każda zmiana listy (`clear()`, dodanie komendy przez `fillRect`/`line`/…,
-`markCommandsDirty()`/`invalidateCommands()`) oznacza listę jako brudną — jeśli
+`markCommandsDirty()`) oznacza listę jako brudną — jeśli
 `onPaint` jest ustawiony, następne malowanie ponownie go wywoła. Typowy wzorzec
 to zbudowanie całej sceny w callbacku na podstawie stanu aplikacji; dla
 statycznej listy można pominąć callback i dodać komendy raz po utworzeniu.
@@ -189,14 +188,13 @@ Pełny przykład z panelem, zoomem i gestami: `examples/72_world_zoom.cpp`
 
 `Canvas2D` nie ma własnych callbacków interakcji (kliknięcia, klawiatura).
 Dziedziczy po `GUIElement`/`Panel` m.in. `setOnPointerDown`, `setOnPointerUp`,
-`setOnPointerMove`, `setOnWheel`, `setOnHoverEnter`, `setOnHoverLeave` oraz
-callbacki drag (`setOnDragStart`/`setOnDragMove`/`setOnDragEnd`) — można nimi
-reagować na mysz i przebudowywać komendy. Jedyne własne callbacki to hooki
-rysowania:
+`setOnPointerMove`, `setOnWheel`, `setOnHoverEnter`, `setOnHoverLeave` — można
+nimi reagować na mysz i przebudowywać komendy (drag: `captureMouse(true)` +
+`onDragMove()`). Jedyne własne callbacki to hook rysowania:
 
 | Metoda | Typ | Kiedy |
 |--------|-----|-------|
-| `void setOnPaint(PaintCallback cb)` / `setOnRebuild` | `std::function<void(Canvas2D*)>` | Przed odtworzeniem listy, gdy jest brudna |
+| `void setOnPaint(PaintCallback cb)` | `std::function<void(Canvas2D*)>` | Przed odtworzeniem listy, gdy jest brudna |
 
 ## Przykład
 

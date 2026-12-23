@@ -99,4 +99,5 @@ private:
 
     int m_titleBarHeight = 30;
     int m_bottomBarHeight = 80;
+    std::optional<SDL_Color> m_appliedTitleColor;
 };

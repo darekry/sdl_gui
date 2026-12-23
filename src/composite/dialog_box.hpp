@@ -123,17 +123,25 @@ public:
 
     void setTitle(std::string_view title);
 
+    /// Optional bounds for autoSize()/getPreferredSize(); zero = unconstrained.
+    struct SizeLimits {
+        int minWidth = 0;
+        int maxWidth = 0;
+        int minHeight = 0;
+        int maxHeight = 0;
+    };
+
     // Fits the dialog to its measured message, buttons, title bar and
-    // padding, then centers it in the viewport. Additive convenience: the
-    // default explicit width/height passed to factories is unchanged until
-    // this is called.
+    // padding (within the optional min/max bounds), then centers it in the
+    // viewport. Additive convenience: the default explicit width/height
+    // passed to factories is unchanged until this is called.
     void autoSize();
-    void fitToContent() { autoSize(); }
+    void autoSize(const SizeLimits& limits);
     [[nodiscard]] LayoutSize getPreferredSize() const;
+    [[nodiscard]] LayoutSize getPreferredSize(const SizeLimits& limits) const;
 
     // Optional geometry overrides (defaults preserve historical spacing).
     void setPaddings(int left, int top, int right, int bottom);
-    void setPadding(int padding) { setPaddings(padding, padding, padding, padding); }
     void setButtonHeight(int height);
     void setTitleBarHeight(int height);
 
@@ -158,7 +166,7 @@ protected:
 private:
     void createTitleBar(std::string_view title);
     void syncTitleLabelStyle();
-    [[nodiscard]] LayoutSize computePreferredSize() const;
+    [[nodiscard]] LayoutSize computePreferredSize(const SizeLimits& limits) const;
     [[nodiscard]] int messageTop() const;
 
     Label* m_messageLabel = nullptr;
@@ -185,5 +193,5 @@ private:
     int m_minButtonWidth = 80;
 
     bool m_autoSized = false;
-    bool m_titleLabelHasLocalColor = false;
+    std::optional<SDL_Color> m_appliedTitleColor;
 };

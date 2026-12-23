@@ -124,26 +124,29 @@ board->setCursorShape(CursorShape::Crosshair);
 board->setOnPointerDown([](GUIElement*, const PointerEvent& e) {
     return e.button == PointerButton::Left;   // consume -> no bubbling/legacy handler
 });
-board->setOnDragStart([](GUIElement*, const PointerEvent& e) { return true; });
-board->setOnDragMove([](GUIElement*, const PointerEvent& e) {
-    // e.localX/localY is per-recipient and stays valid outside the widget bounds
-    return true;
+board->setOnPointerMove([](GUIElement*, const PointerEvent& e) {
+    // e.localX/localY is per-recipient; use captureMouse(true) for drags
+    return false;
 });
 board->setOnWheel([](GUIElement*, const PointerEvent& e) {
     return e.wheelY != 0.0f;
 });
 ```
 
+For drags, capture in `handleSelf()` on LMB-down and override
+`onDragMove(int x, int y)` / `onMouseCaptureLost()` on a custom widget
+(`captureMouse(true)` keeps routing motion outside the bounds; capture is
+released automatically on LMB-up or hide/disable/delete).
+
 - `PointerEvent` carries window and local coordinates, button, click count,
-  modifiers and wheel deltas. Callbacks bubble from the deepest hit element to
-  ancestors; returning `true` consumes the event.
-- Defining any `onDragStart/Move/End` callback auto-captures the mouse on LMB
-  down (`moveOutside`, `autoReleaseOnUp`) — no manual `captureMouse` needed for
-  simple drags.
+  modifiers and wheel deltas. Callbacks bubble from the deepest interactive
+  element (visible/enabled/not deleted along the ancestor chain) to ancestors;
+  returning `true` consumes the event.
 - `setCursorShape(...)` picks the deepest non-`Default` shape among hovered
-  enabled elements; query with `manager.getHoveredCursorShape()`.
-- `hoverEnter`/`hoverLeave` are notifications (return value ignored); a modal
-  dialog suppresses hover/pointer/cursor on the background.
+  interactive elements; query with `manager.getHoveredCursorShape()`.
+- `hoverEnter`/`hoverLeave` are notifications (return value ignored), driven
+  from the dispatcher's single hit-test; a modal dialog suppresses
+  hover/pointer/cursor on the background.
 
 ## Dialogs and file access
 

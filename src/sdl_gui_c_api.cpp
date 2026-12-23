@@ -238,22 +238,6 @@ static bool convert_cells(const char* const* cells, size_t count, const char* fn
     return true;
 }
 
-static StringGrid* checked_grid(sdlgui_element_t e, const char* fn) {
-    return checked_elem<StringGrid>(e, ComponentType::StringGrid, fn);
-}
-
-static ListView* checked_list(sdlgui_element_t e, const char* fn) {
-    return checked_elem<ListView>(e, ComponentType::ListView, fn);
-}
-
-static Canvas2D* checked_canvas2d(sdlgui_element_t e, const char* fn) {
-    return checked_elem<Canvas2D>(e, ComponentType::Canvas2D, fn);
-}
-
-static WorldView* checked_world_view(sdlgui_element_t e, const char* fn) {
-    return checked_elem<WorldView>(e, ComponentType::WorldView, fn);
-}
-
 static bool require_grid_row(StringGrid* grid, size_t row, const char* fn) {
     if (!grid) return false;
     if (row >= grid->getRowCount()) {
@@ -357,7 +341,7 @@ static bool convert_cursor_shape(sdlgui_cursor_shape_t shape, CursorShape& out) 
     return false;
 }
 
-using CPointerSetter = void (GUIElement::*)(GUIElement::PointerCallback);
+using CPointerSetter = void (GUIElement::*)(PointerCallback);
 
 static void set_pointer_callback(sdlgui_element_t e, sdlgui_pointer_callback_t cb,
                                  void* userdata, const char* fn,
@@ -368,7 +352,7 @@ static void set_pointer_callback(sdlgui_element_t e, sdlgui_pointer_callback_t c
         return;
     }
     if (!cb) {
-        (elem->*setter)(GUIElement::PointerCallback{});
+        (elem->*setter)(PointerCallback{});
         g_lastError.clear();
         return;
     }
@@ -2946,10 +2930,6 @@ sdlgui_element_t sdlgui_message_box_show_custom(sdlgui_t gui, const char* title,
 
 /* ── ListDialog / ChoiceDialog ── */
 
-static ListDialog* checked_list_dialog(sdlgui_element_t e, const char* fn) {
-    return checked_elem<ListDialog>(e, ComponentType::ListDialog, fn);
-}
-
 static std::vector<ListDialogItem> convert_list_dialog_items(
     const sdlgui_list_dialog_item_t* items, size_t count, const char* fn, bool& ok) {
     ok = true;
@@ -2999,23 +2979,14 @@ sdlgui_element_t sdlgui_list_dialog_create(sdlgui_t gui, const char* title,
     return wrap_elem(raw);
 }
 
-sdlgui_element_t sdlgui_choice_dialog_create(sdlgui_t gui, const char* title,
-                                             const char* prompt,
-                                             const sdlgui_list_dialog_item_t* items,
-                                             size_t item_count,
-                                             int width, int height) {
-    return sdlgui_list_dialog_create(gui, title, prompt, items, item_count,
-                                     width, height);
-}
-
 void sdlgui_list_dialog_set_title(sdlgui_element_t e, const char* title) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return;
     dlg->setTitle(title ? title : "");
 }
 
 const char* sdlgui_list_dialog_get_title(sdlgui_element_t e) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return "";
     thread_local std::string buf;
     buf = dlg->getTitle();
@@ -3023,7 +2994,7 @@ const char* sdlgui_list_dialog_get_title(sdlgui_element_t e) {
 }
 
 size_t sdlgui_list_dialog_get_title_buf(sdlgui_element_t e, char* buf, size_t buf_len) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) {
         if (buf && buf_len > 0) buf[0] = '\0';
         return 0;
@@ -3032,13 +3003,13 @@ size_t sdlgui_list_dialog_get_title_buf(sdlgui_element_t e, char* buf, size_t bu
 }
 
 void sdlgui_list_dialog_set_prompt(sdlgui_element_t e, const char* prompt) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return;
     dlg->setPrompt(prompt ? prompt : "");
 }
 
 const char* sdlgui_list_dialog_get_prompt(sdlgui_element_t e) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return "";
     thread_local std::string buf;
     buf = dlg->getPrompt();
@@ -3046,7 +3017,7 @@ const char* sdlgui_list_dialog_get_prompt(sdlgui_element_t e) {
 }
 
 size_t sdlgui_list_dialog_get_prompt_buf(sdlgui_element_t e, char* buf, size_t buf_len) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) {
         if (buf && buf_len > 0) buf[0] = '\0';
         return 0;
@@ -3057,7 +3028,7 @@ size_t sdlgui_list_dialog_get_prompt_buf(sdlgui_element_t e, char* buf, size_t b
 void sdlgui_list_dialog_set_items(sdlgui_element_t e,
                                   const sdlgui_list_dialog_item_t* items,
                                   size_t item_count) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return;
     bool ok = false;
     auto converted = convert_list_dialog_items(items, item_count,
@@ -3067,20 +3038,20 @@ void sdlgui_list_dialog_set_items(sdlgui_element_t e,
 }
 
 size_t sdlgui_list_dialog_get_item_count(sdlgui_element_t e) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return 0;
     return dlg->getItems().size();
 }
 
 int sdlgui_list_dialog_get_selected_index(sdlgui_element_t e) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return -1;
     const auto index = dlg->getSelectedIndex();
     return index ? static_cast<int>(*index) : -1;
 }
 
 const char* sdlgui_list_dialog_get_selected_id(sdlgui_element_t e) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return nullptr;
     const auto id = dlg->getSelectedId();
     if (!id) return nullptr;
@@ -3091,7 +3062,7 @@ const char* sdlgui_list_dialog_get_selected_id(sdlgui_element_t e) {
 
 size_t sdlgui_list_dialog_get_selected_id_buf(sdlgui_element_t e, char* buf,
                                               size_t buf_len) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) {
         if (buf && buf_len > 0) buf[0] = '\0';
         return 0;
@@ -3105,13 +3076,13 @@ size_t sdlgui_list_dialog_get_selected_id_buf(sdlgui_element_t e, char* buf,
 }
 
 int sdlgui_list_dialog_set_selected_id(sdlgui_element_t e, const char* id) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return 0;
     return dlg->setSelectedId(id ? id : "") ? 1 : 0;
 }
 
 int sdlgui_list_dialog_confirm(sdlgui_element_t e) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return 0;
     return dlg->confirmSelection() ? 1 : 0;
 }
@@ -3119,7 +3090,7 @@ int sdlgui_list_dialog_confirm(sdlgui_element_t e) {
 void sdlgui_list_dialog_set_button_labels(sdlgui_element_t e,
                                           const char* ok_label,
                                           const char* cancel_label) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return;
     dlg->setButtonLabels(ok_label ? ok_label : "",
                          cancel_label ? cancel_label : "");
@@ -3128,7 +3099,7 @@ void sdlgui_list_dialog_set_button_labels(sdlgui_element_t e,
 void sdlgui_list_dialog_set_on_select(sdlgui_element_t e,
                                       sdlgui_list_dialog_select_callback_t cb,
                                       void* userdata) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return;
     if (!cb) {
         dlg->setOnSelect(nullptr);
@@ -3142,7 +3113,7 @@ void sdlgui_list_dialog_set_on_select(sdlgui_element_t e,
 
 void sdlgui_list_dialog_set_on_cancel(sdlgui_element_t e,
                                       sdlgui_callback_t cb, void* userdata) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return;
     if (!cb) {
         dlg->setOnCancel(nullptr);
@@ -3156,7 +3127,7 @@ void sdlgui_list_dialog_set_on_cancel(sdlgui_element_t e,
 void sdlgui_list_dialog_set_on_selection_change(sdlgui_element_t e,
                                                 sdlgui_list_dialog_select_callback_t cb,
                                                 void* userdata) {
-    auto* dlg = checked_list_dialog(e, __func__);
+    auto* dlg = checked_elem<ListDialog>(e, ComponentType::ListDialog, __func__);
     if (!dlg) return;
     if (!cb) {
         dlg->setOnSelectionChange(nullptr);
@@ -3833,7 +3804,7 @@ int sdlgui_text_area_get_font_size(sdlgui_element_t e) {
 
 void sdlgui_string_grid_set_rows(sdlgui_element_t e,
                                  const sdlgui_grid_row_t* rows, size_t row_count) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     if (row_count > 0 && !rows) {
         set_c_error("sdlgui_string_grid_set_rows: null rows array");
@@ -3864,7 +3835,7 @@ void sdlgui_string_grid_set_rows(sdlgui_element_t e,
 void sdlgui_string_grid_set_row(sdlgui_element_t e, size_t row,
                                 const char* const* cells, size_t cell_count,
                                 const sdlgui_row_meta_t* meta) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     std::vector<std::string> converted;
     if (!convert_cells(cells, cell_count, __func__, converted)) return;
@@ -3877,7 +3848,7 @@ void sdlgui_string_grid_set_row(sdlgui_element_t e, size_t row,
 void sdlgui_string_grid_insert_row(sdlgui_element_t e, size_t row,
                                    const char* const* cells, size_t cell_count,
                                    const sdlgui_row_meta_t* meta) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     std::vector<std::string> converted;
     if (!convert_cells(cells, cell_count, __func__, converted)) return;
@@ -3887,14 +3858,14 @@ void sdlgui_string_grid_insert_row(sdlgui_element_t e, size_t row,
 }
 
 void sdlgui_string_grid_remove_row(sdlgui_element_t e, size_t row) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     sg->removeRow(row);
 }
 
 void sdlgui_string_grid_set_row_meta(sdlgui_element_t e, size_t row,
                                      const sdlgui_row_meta_t* meta) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     const RowMetadata md = convert_row_meta(meta);
     sg->setRowMetadata(row, md);
@@ -3905,7 +3876,7 @@ void sdlgui_string_grid_set_row_meta(sdlgui_element_t e, size_t row,
 int sdlgui_string_grid_get_row_meta(sdlgui_element_t e, size_t row,
                                     sdlgui_row_meta_t* out) {
     if (out) *out = sdlgui_row_meta_t{};
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return 0;
     if (!out) {
         set_c_error("sdlgui_string_grid_get_row_meta: null output pointer");
@@ -3917,13 +3888,13 @@ int sdlgui_string_grid_get_row_meta(sdlgui_element_t e, size_t row,
 }
 
 void sdlgui_string_grid_set_row_id(sdlgui_element_t e, size_t row, const char* id) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     sg->setRowId(row, id ? id : "");
 }
 
 const char* sdlgui_string_grid_get_row_id(sdlgui_element_t e, size_t row) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return "";
     thread_local std::string buf;
     buf.assign(sg->getRowId(row));
@@ -3932,7 +3903,7 @@ const char* sdlgui_string_grid_get_row_id(sdlgui_element_t e, size_t row) {
 
 size_t sdlgui_string_grid_get_row_id_buf(sdlgui_element_t e, size_t row,
                                          char* buf, size_t buf_len) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) {
         if (buf && buf_len > 0) buf[0] = '\0';
         return 0;
@@ -3941,57 +3912,57 @@ size_t sdlgui_string_grid_get_row_id_buf(sdlgui_element_t e, size_t row,
 }
 
 void sdlgui_string_grid_set_row_enabled(sdlgui_element_t e, size_t row, int enabled) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     sg->setRowEnabled(row, enabled != 0);
 }
 
 int sdlgui_string_grid_is_row_enabled(sdlgui_element_t e, size_t row) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return 0;
     return sg->isRowEnabled(row) ? 1 : 0;
 }
 
 void sdlgui_string_grid_set_row_selected(sdlgui_element_t e, size_t row, int selected) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     sg->setRowSelected(row, selected != 0);
 }
 
 int sdlgui_string_grid_is_row_selected(sdlgui_element_t e, size_t row) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return 0;
     return sg->isRowSelected(row) ? 1 : 0;
 }
 
 void sdlgui_string_grid_set_current_row(sdlgui_element_t e, size_t row) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     sg->setCurrentRow(row);
 }
 
 int sdlgui_string_grid_is_row_current(sdlgui_element_t e, size_t row) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return 0;
     return sg->isRowCurrent(row) ? 1 : 0;
 }
 
 void sdlgui_string_grid_set_row_background_color(sdlgui_element_t e, size_t row,
                                                  int has_color, SDL_Color color) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     sg->setRowBackgroundColor(row, has_color ? std::optional<SDL_Color>(color) : std::nullopt);
 }
 
 void sdlgui_string_grid_set_row_text_color(sdlgui_element_t e, size_t row,
                                            int has_color, SDL_Color color) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     sg->setRowTextColor(row, has_color ? std::optional<SDL_Color>(color) : std::nullopt);
 }
 
 void sdlgui_string_grid_set_row_icon(sdlgui_element_t e, size_t row, const char* icon) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_row(sg, row, __func__)) return;
     if (icon && *icon) {
         sg->setRowIcon(row, std::string(icon));
@@ -4002,7 +3973,7 @@ void sdlgui_string_grid_set_row_icon(sdlgui_element_t e, size_t row, const char*
 
 void sdlgui_string_grid_set_cell_meta(sdlgui_element_t e, size_t row, size_t col,
                                       const sdlgui_cell_meta_t* meta) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_cell(sg, row, col, __func__)) return;
     sg->setCellMetadata(row, col, convert_cell_meta(meta));
 }
@@ -4010,7 +3981,7 @@ void sdlgui_string_grid_set_cell_meta(sdlgui_element_t e, size_t row, size_t col
 int sdlgui_string_grid_get_cell_meta(sdlgui_element_t e, size_t row, size_t col,
                                      sdlgui_cell_meta_t* out) {
     if (out) *out = sdlgui_cell_meta_t{};
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return 0;
     if (!out) {
         set_c_error("sdlgui_string_grid_get_cell_meta: null output pointer");
@@ -4024,7 +3995,7 @@ int sdlgui_string_grid_get_cell_meta(sdlgui_element_t e, size_t row, size_t col,
 void sdlgui_string_grid_set_cell_background_color(sdlgui_element_t e,
                                                   size_t row, size_t col,
                                                   int has_color, SDL_Color color) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_cell(sg, row, col, __func__)) return;
     sg->setCellBackgroundColor(row, col, has_color ? std::optional<SDL_Color>(color) : std::nullopt);
 }
@@ -4032,14 +4003,14 @@ void sdlgui_string_grid_set_cell_background_color(sdlgui_element_t e,
 void sdlgui_string_grid_set_cell_text_color(sdlgui_element_t e,
                                             size_t row, size_t col,
                                             int has_color, SDL_Color color) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_cell(sg, row, col, __func__)) return;
     sg->setCellTextColor(row, col, has_color ? std::optional<SDL_Color>(color) : std::nullopt);
 }
 
 void sdlgui_string_grid_set_cell_icon(sdlgui_element_t e, size_t row, size_t col,
                                       const char* icon) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg || !require_grid_cell(sg, row, col, __func__)) return;
     if (icon && *icon) {
         sg->setCellIcon(row, col, std::string(icon));
@@ -4051,7 +4022,7 @@ void sdlgui_string_grid_set_cell_icon(sdlgui_element_t e, size_t row, size_t col
 void sdlgui_string_grid_set_on_cell_click_with_id(sdlgui_element_t e,
                                                   sdlgui_grid_cell_id_callback_t cb,
                                                   void* userdata) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     sg->setOnCellClickWithId([cb, userdata](StringGrid* elem, CellCoord cell,
                                             const std::string& id) {
@@ -4062,7 +4033,7 @@ void sdlgui_string_grid_set_on_cell_click_with_id(sdlgui_element_t e,
 void sdlgui_string_grid_set_on_cell_double_click_with_id(sdlgui_element_t e,
                                                          sdlgui_grid_cell_id_callback_t cb,
                                                          void* userdata) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     sg->setOnCellDoubleClickWithId([cb, userdata](StringGrid* elem, CellCoord cell,
                                                   const std::string& id) {
@@ -4072,7 +4043,7 @@ void sdlgui_string_grid_set_on_cell_double_click_with_id(sdlgui_element_t e,
 
 void sdlgui_string_grid_set_on_cell_edit(sdlgui_element_t e,
                                          sdlgui_grid_edit_callback_t cb, void* userdata) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     sg->setOnCellEdit([cb, userdata](StringGrid* elem, CellCoord cell, std::string text) {
         if (cb) cb(wrap_elem(elem), cell.row, cell.col, text.c_str(), userdata);
@@ -4082,7 +4053,7 @@ void sdlgui_string_grid_set_on_cell_edit(sdlgui_element_t e,
 void sdlgui_string_grid_set_on_cell_edit_with_id(sdlgui_element_t e,
                                                  sdlgui_grid_edit_id_callback_t cb,
                                                  void* userdata) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     sg->setOnCellEditWithId([cb, userdata](StringGrid* elem, CellCoord cell,
                                            const std::string& text,
@@ -4095,7 +4066,7 @@ void sdlgui_string_grid_set_on_cell_edit_with_id(sdlgui_element_t e,
 void sdlgui_string_grid_set_on_selection_change(sdlgui_element_t e,
                                                 sdlgui_grid_selection_callback_t cb,
                                                 void* userdata) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     sg->setOnSelectionChange([cb, userdata](StringGrid* elem, SelectionRange range) {
         if (cb) cb(wrap_elem(elem),
@@ -4107,7 +4078,7 @@ void sdlgui_string_grid_set_on_selection_change(sdlgui_element_t e,
 void sdlgui_string_grid_set_on_selection_change_with_id(sdlgui_element_t e,
                                                         sdlgui_grid_selection_id_callback_t cb,
                                                         void* userdata) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     sg->setOnSelectionChangeWithId([cb, userdata](StringGrid* elem, SelectionRange range,
                                                   const std::string& rowId) {
@@ -4120,7 +4091,7 @@ void sdlgui_string_grid_set_on_selection_change_with_id(sdlgui_element_t e,
 
 void sdlgui_string_grid_set_on_cell_activate(sdlgui_element_t e,
                                              sdlgui_cell_callback_t cb, void* userdata) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     sg->setOnCellActivate([cb, userdata](StringGrid* elem, CellCoord cell) {
         if (cb) cb(wrap_elem(elem), cell.row, cell.col, userdata);
@@ -4130,7 +4101,7 @@ void sdlgui_string_grid_set_on_cell_activate(sdlgui_element_t e,
 void sdlgui_string_grid_set_on_cell_activate_with_id(sdlgui_element_t e,
                                                      sdlgui_grid_cell_id_callback_t cb,
                                                      void* userdata) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     sg->setOnCellActivateWithId([cb, userdata](StringGrid* elem, CellCoord cell,
                                                const std::string& id) {
@@ -4141,7 +4112,7 @@ void sdlgui_string_grid_set_on_cell_activate_with_id(sdlgui_element_t e,
 void sdlgui_string_grid_set_cell_draw_hook(sdlgui_element_t e,
                                            sdlgui_grid_cell_draw_hook_t hook,
                                            void* userdata) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     if (!hook) {
         sg->clearCellDrawHook();
@@ -4155,13 +4126,13 @@ void sdlgui_string_grid_set_cell_draw_hook(sdlgui_element_t e,
 }
 
 void sdlgui_string_grid_clear_cell_draw_hook(sdlgui_element_t e) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     if (!sg) return;
     sg->clearCellDrawHook();
 }
 
 int sdlgui_string_grid_has_cell_draw_hook(sdlgui_element_t e) {
-    auto* sg = checked_grid(e, __func__);
+    auto* sg = checked_elem<StringGrid>(e, ComponentType::StringGrid, __func__);
     return (sg && sg->hasCellDrawHook()) ? 1 : 0;
 }
 
@@ -4171,7 +4142,7 @@ int sdlgui_string_grid_has_cell_draw_hook(sdlgui_element_t e) {
 
 void sdlgui_list_view_add_item_ex(sdlgui_element_t e,
                                   const sdlgui_list_view_item_t* item) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
     const size_t newIndex = lv->getItemCount();
     lv->addItem(convert_list_item(item));
@@ -4180,7 +4151,7 @@ void sdlgui_list_view_add_item_ex(sdlgui_element_t e,
 
 void sdlgui_list_view_insert_item_ex(sdlgui_element_t e, size_t index,
                                      const sdlgui_list_view_item_t* item) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
     const size_t actualIndex = std::min(index, lv->getItemCount());
     lv->insertItem(index, convert_list_item(item));
@@ -4189,7 +4160,7 @@ void sdlgui_list_view_insert_item_ex(sdlgui_element_t e, size_t index,
 
 void sdlgui_list_view_update_item(sdlgui_element_t e, size_t index,
                                   const sdlgui_list_view_item_t* item) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return;
     const ListView::Item it = convert_list_item(item);
     lv->updateItem(index, it);
@@ -4199,7 +4170,7 @@ void sdlgui_list_view_update_item(sdlgui_element_t e, size_t index,
 
 void sdlgui_list_view_set_item_meta(sdlgui_element_t e, size_t index,
                                     const sdlgui_row_meta_t* meta) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return;
     const RowMetadata md = convert_row_meta(meta);
     lv->setItemMetadata(index, md);
@@ -4209,7 +4180,7 @@ void sdlgui_list_view_set_item_meta(sdlgui_element_t e, size_t index,
 
 void sdlgui_list_view_set_items(sdlgui_element_t e,
                                 const sdlgui_list_view_item_t* items, size_t count) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
     if (count > 0 && !items) {
         set_c_error("sdlgui_list_view_set_items: null items array");
@@ -4227,25 +4198,25 @@ void sdlgui_list_view_set_items(sdlgui_element_t e,
 }
 
 void sdlgui_list_view_set_item_enabled(sdlgui_element_t e, size_t index, int enabled) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return;
     lv->setRowEnabled(index, enabled != 0);
 }
 
 int sdlgui_list_view_is_item_enabled(sdlgui_element_t e, size_t index) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return 0;
     return lv->isRowEnabled(index) ? 1 : 0;
 }
 
 void sdlgui_list_view_set_item_id(sdlgui_element_t e, size_t index, const char* id) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return;
     lv->setRowId(index, id ? id : "");
 }
 
 const char* sdlgui_list_view_get_item_id(sdlgui_element_t e, size_t index) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return "";
     thread_local std::string buf;
     buf.assign(lv->getRowId(index));
@@ -4254,7 +4225,7 @@ const char* sdlgui_list_view_get_item_id(sdlgui_element_t e, size_t index) {
 
 size_t sdlgui_list_view_get_item_id_buf(sdlgui_element_t e, size_t index,
                                         char* buf, size_t buf_len) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) {
         if (buf && buf_len > 0) buf[0] = '\0';
         return 0;
@@ -4263,33 +4234,33 @@ size_t sdlgui_list_view_get_item_id_buf(sdlgui_element_t e, size_t index,
 }
 
 void sdlgui_list_view_set_current_item(sdlgui_element_t e, size_t index) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return;
     lv->setCurrentRow(index);
 }
 
 int sdlgui_list_view_is_item_current(sdlgui_element_t e, size_t index) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return 0;
     return lv->isRowCurrent(index) ? 1 : 0;
 }
 
 void sdlgui_list_view_set_item_background_color(sdlgui_element_t e, size_t index,
                                                 int has_color, SDL_Color color) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return;
     lv->setRowBackgroundColor(index, has_color ? std::optional<SDL_Color>(color) : std::nullopt);
 }
 
 void sdlgui_list_view_set_item_text_color(sdlgui_element_t e, size_t index,
                                           int has_color, SDL_Color color) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return;
     lv->setRowTextColor(index, has_color ? std::optional<SDL_Color>(color) : std::nullopt);
 }
 
 void sdlgui_list_view_set_item_icon(sdlgui_element_t e, size_t index, const char* icon) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, index, __func__)) return;
     if (icon && *icon) {
         lv->setRowIcon(index, std::string(icon));
@@ -4299,27 +4270,27 @@ void sdlgui_list_view_set_item_icon(sdlgui_element_t e, size_t index, const char
 }
 
 void sdlgui_list_view_set_selected_row(sdlgui_element_t e, size_t row) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!require_list_index(lv, row, __func__)) return;
     lv->setSelectedRow(row);
 }
 
 int sdlgui_list_view_get_selected_row(sdlgui_element_t e) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return -1;
     const auto selected = lv->getSelectedRow();
     return selected ? static_cast<int>(*selected) : -1;
 }
 
 void sdlgui_list_view_clear_selection(sdlgui_element_t e) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
     lv->clearSelection();
 }
 
 void sdlgui_list_view_set_on_row_activate(sdlgui_element_t e,
                                           sdlgui_size_callback_t cb, void* userdata) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
     lv->setOnRowActivate([cb, userdata](ListView* elem, size_t row) {
         if (cb) cb(wrap_elem(elem), row, userdata);
@@ -4328,7 +4299,7 @@ void sdlgui_list_view_set_on_row_activate(sdlgui_element_t e,
 
 void sdlgui_list_view_set_on_row_click_with_id(sdlgui_element_t e,
                                                sdlgui_row_id_callback_t cb, void* userdata) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
     lv->setOnRowClickWithId([cb, userdata](ListView* elem, size_t row,
                                            const std::string& id) {
@@ -4339,7 +4310,7 @@ void sdlgui_list_view_set_on_row_click_with_id(sdlgui_element_t e,
 void sdlgui_list_view_set_on_row_double_click_with_id(sdlgui_element_t e,
                                                       sdlgui_row_id_callback_t cb,
                                                       void* userdata) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
     lv->setOnRowDoubleClickWithId([cb, userdata](ListView* elem, size_t row,
                                                  const std::string& id) {
@@ -4350,7 +4321,7 @@ void sdlgui_list_view_set_on_row_double_click_with_id(sdlgui_element_t e,
 void sdlgui_list_view_set_on_row_activate_with_id(sdlgui_element_t e,
                                                   sdlgui_row_id_callback_t cb,
                                                   void* userdata) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
     lv->setOnRowActivateWithId([cb, userdata](ListView* elem, size_t row,
                                               const std::string& id) {
@@ -4361,21 +4332,21 @@ void sdlgui_list_view_set_on_row_activate_with_id(sdlgui_element_t e,
 void sdlgui_list_view_set_on_row_selection_change(sdlgui_element_t e,
                                                   sdlgui_size_callback_t cb,
                                                   void* userdata) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
-    lv->setOnRowSelectionChange([cb, userdata](ListView* elem, size_t row) {
-        if (cb) cb(wrap_elem(elem), row, userdata);
+    lv->setOnSelectionChange([cb, userdata](StringGrid* elem, SelectionRange range) {
+        if (cb) cb(wrap_elem(elem), range.start.row, userdata);
     });
 }
 
 void sdlgui_list_view_set_on_row_selection_change_with_id(sdlgui_element_t e,
                                                           sdlgui_row_id_callback_t cb,
                                                           void* userdata) {
-    auto* lv = checked_list(e, __func__);
+    auto* lv = checked_elem<ListView>(e, ComponentType::ListView, __func__);
     if (!lv) return;
-    lv->setOnRowSelectionChangeWithId([cb, userdata](ListView* elem, size_t row,
-                                                     const std::string& id) {
-        if (cb) cb(wrap_elem(elem), row, id.c_str(), userdata);
+    lv->setOnSelectionChangeWithId([cb, userdata](StringGrid* elem, SelectionRange range,
+                                                  const std::string& id) {
+        if (cb) cb(wrap_elem(elem), range.start.row, id.c_str(), userdata);
     });
 }
 
@@ -4395,45 +4366,45 @@ sdlgui_element_t sdlgui_canvas2d_create(sdlgui_t gui, sdlgui_element_t parent,
 }
 
 void sdlgui_canvas2d_clear(sdlgui_element_t e) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->clear();
 }
 
 size_t sdlgui_canvas2d_get_command_count(sdlgui_element_t e) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     return canvas ? canvas->getCommandCount() : 0;
 }
 
 int sdlgui_canvas2d_has_commands(sdlgui_element_t e) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     return (canvas && canvas->hasCommands()) ? 1 : 0;
 }
 
 void sdlgui_canvas2d_fill_rect(sdlgui_element_t e, float x, float y, float w, float h,
                                SDL_Color color, float opacity) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->fillRect(x, y, w, h, color, opacity);
 }
 
 void sdlgui_canvas2d_stroke_rect(sdlgui_element_t e, float x, float y, float w, float h,
                                  SDL_Color color, float thickness, float opacity) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->strokeRect(x, y, w, h, color, thickness, opacity);
 }
 
 void sdlgui_canvas2d_line(sdlgui_element_t e, float x1, float y1, float x2, float y2,
                           SDL_Color color, float thickness, float opacity) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->line(x1, y1, x2, y2, color, thickness, opacity);
 }
 
 void sdlgui_canvas2d_polyline(sdlgui_element_t e, const SDL_FPoint* points, size_t count,
                               SDL_Color color, float thickness, int closed, float opacity) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas || !points || count == 0) return;
     canvas->polyline(std::span<const SDL_FPoint>(points, count),
                      color, thickness, closed != 0, opacity);
@@ -4442,7 +4413,7 @@ void sdlgui_canvas2d_polyline(sdlgui_element_t e, const SDL_FPoint* points, size
 void sdlgui_canvas2d_text(sdlgui_element_t e, float x, float y, const char* text,
                           SDL_Color color, int font_size, const char* font_path,
                           float opacity) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->text(x, y, text ? text : "", color, font_size,
                  font_path ? font_path : "", opacity);
@@ -4450,38 +4421,38 @@ void sdlgui_canvas2d_text(sdlgui_element_t e, float x, float y, const char* text
 
 void sdlgui_canvas2d_image(sdlgui_element_t e, float x, float y, float w, float h,
                            const char* path, float opacity) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->image(x, y, w, h, path ? path : "", opacity);
 }
 
 void sdlgui_canvas2d_push_clip(sdlgui_element_t e, float x, float y, float w, float h) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->pushClip(x, y, w, h);
 }
 
 void sdlgui_canvas2d_pop_clip(sdlgui_element_t e) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->popClip();
 }
 
 void sdlgui_canvas2d_push_transform(sdlgui_element_t e, float translate_x, float translate_y,
                                     float scale_x, float scale_y) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->pushTransform(translate_x, translate_y, scale_x, scale_y);
 }
 
 void sdlgui_canvas2d_pop_transform(sdlgui_element_t e) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->popTransform();
 }
 
 void sdlgui_canvas2d_set_on_paint(sdlgui_element_t e, sdlgui_callback_t cb, void* userdata) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     if (!cb) {
         canvas->setOnPaint(nullptr);
@@ -4492,26 +4463,14 @@ void sdlgui_canvas2d_set_on_paint(sdlgui_element_t e, sdlgui_callback_t cb, void
     });
 }
 
-void sdlgui_canvas2d_set_on_rebuild(sdlgui_element_t e, sdlgui_callback_t cb, void* userdata) {
-    auto* canvas = checked_canvas2d(e, __func__);
-    if (!canvas) return;
-    if (!cb) {
-        canvas->setOnRebuild(nullptr);
-        return;
-    }
-    canvas->setOnRebuild([cb, userdata](Canvas2D* c) {
-        cb(wrap_elem(c), userdata);
-    });
-}
-
 void sdlgui_canvas2d_mark_dirty(sdlgui_element_t e) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->markCommandsDirty();
 }
 
 int sdlgui_canvas2d_commands_dirty(sdlgui_element_t e) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     return (canvas && canvas->commandsDirty()) ? 1 : 0;
 }
 
@@ -4580,21 +4539,6 @@ void sdlgui_element_set_on_hover_leave(sdlgui_element_t e,
     set_pointer_callback(e, cb, userdata, __func__, &GUIElement::setOnHoverLeave);
 }
 
-void sdlgui_element_set_on_drag_start(sdlgui_element_t e,
-                                      sdlgui_pointer_callback_t cb, void* userdata) {
-    set_pointer_callback(e, cb, userdata, __func__, &GUIElement::setOnDragStart);
-}
-
-void sdlgui_element_set_on_drag_move(sdlgui_element_t e,
-                                     sdlgui_pointer_callback_t cb, void* userdata) {
-    set_pointer_callback(e, cb, userdata, __func__, &GUIElement::setOnDragMove);
-}
-
-void sdlgui_element_set_on_drag_end(sdlgui_element_t e,
-                                    sdlgui_pointer_callback_t cb, void* userdata) {
-    set_pointer_callback(e, cb, userdata, __func__, &GUIElement::setOnDragEnd);
-}
-
 void sdlgui_element_set_cursor_shape(sdlgui_element_t e, sdlgui_cursor_shape_t shape) {
     GUIElement* elem = unwrap_elem(e);
     if (!elem) {
@@ -4646,7 +4590,7 @@ sdlgui_cursor_shape_t sdlgui_get_cursor_shape_at(sdlgui_t gui, int x, int y) {
 
 void sdlgui_canvas2d_set_view_transform(sdlgui_element_t e,
                                         float scale, float offset_x, float offset_y) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->setViewTransform(ViewTransform{scale, offset_x, offset_y});
 }
@@ -4654,7 +4598,7 @@ void sdlgui_canvas2d_set_view_transform(sdlgui_element_t e,
 void sdlgui_canvas2d_get_view_transform(sdlgui_element_t e,
                                         sdlgui_view_transform_t* out) {
     if (!out) return;
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) {
         out->scale = 1.0f;
         out->offset_x = 0.0f;
@@ -4668,7 +4612,7 @@ void sdlgui_canvas2d_get_view_transform(sdlgui_element_t e,
 }
 
 void sdlgui_canvas2d_clear_view_transform(sdlgui_element_t e) {
-    auto* canvas = checked_canvas2d(e, __func__);
+    auto* canvas = checked_elem<Canvas2D>(e, ComponentType::Canvas2D, __func__);
     if (!canvas) return;
     canvas->clearViewTransform();
 }
@@ -4685,29 +4629,29 @@ sdlgui_element_t sdlgui_world_view_create(sdlgui_t gui, sdlgui_element_t parent,
 }
 
 void sdlgui_world_view_set_world_size(sdlgui_element_t e, int w, int h) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->setWorldSize(w, h);
 }
 
 int sdlgui_world_view_get_world_width(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     return view ? view->getWorldWidth() : 0;
 }
 
 int sdlgui_world_view_get_world_height(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     return view ? view->getWorldHeight() : 0;
 }
 
 void sdlgui_world_view_set_camera(sdlgui_element_t e, int x, int y) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->setCamera(x, y);
 }
 
 void sdlgui_world_view_get_camera(sdlgui_element_t e, int* x, int* y) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) {
         if (x) *x = 0;
         if (y) *y = 0;
@@ -4718,60 +4662,60 @@ void sdlgui_world_view_get_camera(sdlgui_element_t e, int* x, int* y) {
 }
 
 void sdlgui_world_view_pan_by(sdlgui_element_t e, int dx, int dy) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->panBy(dx, dy);
 }
 
 void sdlgui_world_view_pan_by_screen(sdlgui_element_t e, int dx, int dy) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->panByScreen(dx, dy);
 }
 
 void sdlgui_world_view_center_on(sdlgui_element_t e, int world_x, int world_y) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->centerOn(world_x, world_y);
 }
 
 void sdlgui_world_view_set_zoom(sdlgui_element_t e, float zoom) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->setZoom(zoom);
 }
 
 float sdlgui_world_view_get_zoom(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     return view ? view->getZoom() : 1.0f;
 }
 
 void sdlgui_world_view_set_zoom_limits(sdlgui_element_t e,
                                        float min_zoom, float max_zoom) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->setZoomLimits(min_zoom, max_zoom);
 }
 
 float sdlgui_world_view_get_min_zoom(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     return view ? view->getMinZoom() : 1.0f;
 }
 
 float sdlgui_world_view_get_max_zoom(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     return view ? view->getMaxZoom() : 1.0f;
 }
 
 void sdlgui_world_view_zoom_by(sdlgui_element_t e, float factor) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->zoomBy(factor);
 }
 
 void sdlgui_world_view_zoom_at(sdlgui_element_t e, int viewport_x,
                                int viewport_y, float factor) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->zoomAt(viewport_x, viewport_y, factor);
 }
@@ -4779,7 +4723,7 @@ void sdlgui_world_view_zoom_at(sdlgui_element_t e, int viewport_x,
 void sdlgui_world_view_get_view_transform(sdlgui_element_t e,
                                           sdlgui_view_transform_t* out) {
     if (!out) return;
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) {
         out->scale = 1.0f;
         out->offset_x = 0.0f;
@@ -4795,7 +4739,7 @@ void sdlgui_world_view_get_view_transform(sdlgui_element_t e,
 void sdlgui_world_view_world_to_screen(sdlgui_element_t e,
                                        int world_x, int world_y,
                                        int* sx, int* sy) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) {
         if (sx) *sx = 0;
         if (sy) *sy = 0;
@@ -4809,7 +4753,7 @@ void sdlgui_world_view_world_to_screen(sdlgui_element_t e,
 void sdlgui_world_view_screen_to_world(sdlgui_element_t e,
                                        int screen_x, int screen_y,
                                        int* wx, int* wy) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) {
         if (wx) *wx = 0;
         if (wy) *wy = 0;
@@ -4821,53 +4765,53 @@ void sdlgui_world_view_screen_to_world(sdlgui_element_t e,
 }
 
 void sdlgui_world_view_set_pan_by_drag_enabled(sdlgui_element_t e, int enabled) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->setPanByDragEnabled(enabled != 0);
 }
 
 int sdlgui_world_view_is_pan_by_drag_enabled(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     return (view && view->isPanByDragEnabled()) ? 1 : 0;
 }
 
 void sdlgui_world_view_set_wheel_zoom_enabled(sdlgui_element_t e, int enabled) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->setWheelZoomEnabled(enabled != 0);
 }
 
 int sdlgui_world_view_is_wheel_zoom_enabled(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     return (view && view->isWheelZoomEnabled()) ? 1 : 0;
 }
 
 void sdlgui_world_view_set_wheel_zoom_factor(sdlgui_element_t e, float factor) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     view->setWheelZoomFactor(factor);
 }
 
 float sdlgui_world_view_get_wheel_zoom_factor(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     return view ? view->getWheelZoomFactor() : 1.0f;
 }
 
 sdlgui_element_t sdlgui_world_view_create_canvas_content(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return nullptr;
     return wrap_elem(view->createCanvasContent());
 }
 
 sdlgui_element_t sdlgui_world_view_get_canvas_content(sdlgui_element_t e) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return nullptr;
     return wrap_elem(view->getCanvasContent());
 }
 
 void sdlgui_world_view_set_on_camera_changed(sdlgui_element_t e,
                                              sdlgui_callback_t cb, void* userdata) {
-    auto* view = checked_world_view(e, __func__);
+    auto* view = checked_elem<WorldView>(e, ComponentType::WorldView, __func__);
     if (!view) return;
     if (!cb) {
         view->setOnCameraChanged(nullptr);

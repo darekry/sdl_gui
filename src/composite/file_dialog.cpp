@@ -445,10 +445,16 @@ void FileDialog::layoutChildren() {
 }
 
 void FileDialog::draw(SDL_Renderer* renderer) {
-    drawTitleBar(renderer, m_x, m_y, m_width, m_titleBarHeight);
-
-    // Panel background and border
+    // Theme background/border first, then the themed title chrome on top.
     Panel::draw(renderer);
+    if (m_titleBarHeight > 0) {
+        const Style& style = getComposedStyleRef(m_state);
+        drawDialogTitleBar(renderer, 0, 0, m_width, m_titleBarHeight, style);
+        drawResolvedBorder(renderer, SDL_Rect{0, 0, m_width, m_height}, style, supportsBevel());
+        if (m_titleLabel) {
+            syncLabelTextColor(*m_titleLabel, style, m_appliedTitleColor);
+        }
+    }
 }
 
 void FileDialog::onConfirm() {

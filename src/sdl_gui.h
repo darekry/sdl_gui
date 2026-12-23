@@ -1638,7 +1638,6 @@ void   sdlgui_canvas2d_push_transform(sdlgui_element_t e, float translate_x, flo
 void   sdlgui_canvas2d_pop_transform(sdlgui_element_t e);
 /* Paint callback runs when the command list is dirty; NULL clears it. */
 void   sdlgui_canvas2d_set_on_paint(sdlgui_element_t e, sdlgui_callback_t cb, void* userdata);
-void   sdlgui_canvas2d_set_on_rebuild(sdlgui_element_t e, sdlgui_callback_t cb, void* userdata);
 void   sdlgui_canvas2d_mark_dirty(sdlgui_element_t e);
 int    sdlgui_canvas2d_commands_dirty(sdlgui_element_t e);
 
@@ -1678,12 +1677,6 @@ sdlgui_element_t sdlgui_list_dialog_create(sdlgui_t gui,
                                            const sdlgui_list_dialog_item_t* items,
                                            size_t item_count,
                                            int width, int height);
-sdlgui_element_t sdlgui_choice_dialog_create(sdlgui_t gui,
-                                             const char* title,
-                                             const char* prompt,
-                                             const sdlgui_list_dialog_item_t* items,
-                                             size_t item_count,
-                                             int width, int height);
 
 void             sdlgui_list_dialog_set_title(sdlgui_element_t e, const char* title);
 const char*      sdlgui_list_dialog_get_title(sdlgui_element_t e);
@@ -1790,19 +1783,6 @@ void sdlgui_element_set_on_hover_enter(sdlgui_element_t e,
                                        sdlgui_pointer_callback_t cb, void* userdata);
 void sdlgui_element_set_on_hover_leave(sdlgui_element_t e,
                                        sdlgui_pointer_callback_t cb, void* userdata);
-/*
- * Drag callbacks fire on LMB-down / captured motion / LMB-up. A defined drag
- * callback makes the dispatcher auto-capture the element on LMB-down, so
- * drag_move keeps firing outside the owner's bounds until the button is
- * released (or the element is hidden/disabled/deleted).
- */
-void sdlgui_element_set_on_drag_start(sdlgui_element_t e,
-                                      sdlgui_pointer_callback_t cb, void* userdata);
-void sdlgui_element_set_on_drag_move(sdlgui_element_t e,
-                                     sdlgui_pointer_callback_t cb, void* userdata);
-void sdlgui_element_set_on_drag_end(sdlgui_element_t e,
-                                    sdlgui_pointer_callback_t cb, void* userdata);
-
 /*
  * Cursor shape requested while the pointer hovers the element. The deepest
  * non-Default shape in the hovered enabled chain wins. Invalid handles are a

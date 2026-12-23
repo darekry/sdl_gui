@@ -73,7 +73,9 @@ public:
     void setItems(std::vector<ListDialogItem> items);
     void addItem(ListDialogItem item);
     void clearItems();
-    [[nodiscard]] const std::vector<ListDialogItem>& getItems() const { return m_items; }
+    // Built on demand from the ListView rows (id/enabled/text) with current
+    // derived from the selected row.
+    [[nodiscard]] std::vector<ListDialogItem> getItems() const;
 
     /// Selects the first enabled item with this id. Returns false when the id
     /// is unknown or the matching item is disabled.
@@ -102,14 +104,13 @@ protected:
     void onConfirm() override;
     void onCancel() override;
     void layoutChildren() override;
+    void draw(SDL_Renderer* renderer) override;
 
 private:
-    void syncCurrentFlags();
     void activateRow(size_t row);
 
     std::string m_title;
     std::string m_prompt;
-    std::vector<ListDialogItem> m_items;
     Label* m_titleLabel = nullptr;
     Label* m_promptLabel = nullptr;
     ListView* m_listView = nullptr;
@@ -118,8 +119,8 @@ private:
     SelectCallback m_onSelect;
     CancelCallback m_onCancel;
     SelectionChangeCallback m_onSelectionChange;
-    bool m_syncingSelection = false;
     bool m_confirming = false;
+    std::optional<SDL_Color> m_appliedTitleColor;
 };
 
 using ChoiceDialog = ListDialog;

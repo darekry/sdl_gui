@@ -73,7 +73,16 @@ private:
     int contentHeight(int lineHeight) const;
     int scrollRangeForLayout(int lineHeight) const;
     void clampScroll();
-    void drawScrollbar(SDL_Renderer* renderer, int lineHeight);
+    struct ScrollbarGeometry {
+        bool visible = false;
+        bool hasFont = false;
+        int lineHeight = 1;
+        int range = 0;
+        SDL_Rect track{};
+        SDL_Rect thumb{};
+    };
+    [[nodiscard]] ScrollbarGeometry computeScrollbarGeometry() const;
+    void drawScrollbar(SDL_Renderer* renderer);
     bool handleScrollbarMouseDown(const SDL_Event& e);
     int scrollOffsetFromThumbY(int mouseY) const;
     // All helpers below operate on char indices (UTF-8 characters, not bytes)
@@ -104,15 +113,13 @@ private:
     bool m_has_last_text_color = false;
     SDL_Color m_last_text_color{0, 0, 0, 255};
 
-    // Scrollbar state (auto-visible on overflow unless explicitly toggled)
-    bool m_scrollbar_enabled = true;
-    bool m_scrollbar_forced = false;
+    // Scrollbar mode: Auto shows only on overflow, Always forces visible,
+    // Hidden never draws/reserves the gutter.
+    enum class ScrollbarMode : uint8_t { Auto, Always, Hidden };
+    ScrollbarMode m_scrollbarMode = ScrollbarMode::Auto;
     bool m_scrollbar_dragging = false;
     int m_scrollbar_drag_start_y = 0;
     int m_scrollbar_drag_start_offset = 0;
-
-    // Locked mode hover tracking (kept separate so base m_isHovered stays false)
-    bool m_locked_hovered = false;
 
     std::function<void(TextArea*)> m_onTextChanged;
 };

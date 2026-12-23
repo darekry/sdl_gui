@@ -3788,7 +3788,6 @@ TEST_CASE("C API - Canvas2D commands, pixels path and on_paint", "[c_api][canvas
 
     struct PaintState {
         int paints = 0;
-        int rebuilds = 0;
         sdlgui_element_t seen = nullptr;
     } ps;
 
@@ -3812,17 +3811,6 @@ TEST_CASE("C API - Canvas2D commands, pixels path and on_paint", "[c_api][canvas
     sdlgui_render(gui);
     REQUIRE(ps.paints == 2);
     REQUIRE(sdlgui_canvas2d_get_command_count(canvas) == 2);
-
-    sdlgui_canvas2d_set_on_rebuild(canvas,
-        [](sdlgui_element_t e, void* ud) {
-            PaintState* s = static_cast<PaintState*>(ud);
-            ++s->rebuilds;
-            sdlgui_canvas2d_clear(e);
-        }, &ps);
-    sdlgui_canvas2d_mark_dirty(canvas);
-    sdlgui_render(gui);
-    REQUIRE(ps.rebuilds == 1);
-    REQUIRE(sdlgui_canvas2d_get_command_count(canvas) == 0);
 
     sdlgui_canvas2d_set_on_paint(canvas, nullptr, nullptr);
     sdlgui_canvas2d_mark_dirty(canvas);
@@ -3888,8 +3876,8 @@ TEST_CASE("C API - ListDialog create, items, callbacks and bad handles", "[c_api
         REQUIRE(sdlgui_list_dialog_get_selected_id_buf(dlg, idBuf, sizeof(idBuf)) == 1u);
         REQUIRE(std::string(idBuf) == "b");
 
-        /* Alias factory with NULL title/prompt and default item set. */
-        sdlgui_element_t alias = sdlgui_choice_dialog_create(
+        /* Null title/prompt and default item set. */
+        sdlgui_element_t alias = sdlgui_list_dialog_create(
             gui, nullptr, nullptr, nullptr, 0, 300, 200);
         REQUIRE(alias != nullptr);
         REQUIRE(std::string(sdlgui_element_get_type(alias)) == "ListDialog");
@@ -3945,8 +3933,6 @@ TEST_CASE("C API - ListDialog create, items, callbacks and bad handles", "[c_api
 
         /* Bad handles and wrong types record errors and return safe defaults. */
         REQUIRE(sdlgui_list_dialog_create(nullptr, "t", "p", nullptr, 0, 0, 0) == nullptr);
-        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
-        REQUIRE(sdlgui_choice_dialog_create(nullptr, nullptr, nullptr, nullptr, 0, 0, 0) == nullptr);
         REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
         REQUIRE(sdlgui_list_dialog_get_item_count(nullptr) == 0u);
         REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
@@ -4276,36 +4262,6 @@ int cParentLeave(sdlgui_element_t, const sdlgui_pointer_event_t*, void* userdata
     return cAddOrder("parent-leave", userdata);
 }
 
-struct CDragState {
-    sdlgui_pointer_event_t start{};
-    sdlgui_pointer_event_t move{};
-    sdlgui_pointer_event_t end{};
-    int starts = 0;
-    int moves = 0;
-    int ends = 0;
-};
-
-int cDragStart(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
-    auto* s = static_cast<CDragState*>(userdata);
-    ++s->starts;
-    s->start = *event;
-    return 0;
-}
-
-int cDragMove(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
-    auto* s = static_cast<CDragState*>(userdata);
-    ++s->moves;
-    s->move = *event;
-    return 0;
-}
-
-int cDragEnd(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
-    auto* s = static_cast<CDragState*>(userdata);
-    ++s->ends;
-    s->end = *event;
-    return 0;
-}
-
 } // namespace
 
 TEST_CASE("C API - Pointer callbacks bubble, carry fields and consume",
@@ -4464,78 +4420,6 @@ TEST_CASE("C API - Pointer hover enter and leave callbacks", "[c_api][pointer]")
     sdlgui_destroy(gui);
 }
 
-TEST_CASE("C API - Drag callbacks auto-capture and clear", "[c_api][pointer][drag]") {
-    sdlgui_t gui = sdlgui_create("Drag", 800, 600, 0);
-    REQUIRE(gui != nullptr);
-
-    sdlgui_element_t element = sdlgui_panel_create(gui, nullptr, 50, 50, 100, 100);
-    REQUIRE(element != nullptr);
-
-    CDragState state;
-    sdlgui_element_set_on_drag_start(element, cDragStart, &state);
-    sdlgui_element_set_on_drag_move(element, cDragMove, &state);
-    sdlgui_element_set_on_drag_end(element, cDragEnd, &state);
-    REQUIRE(sdlgui_last_error()[0] == '\0');
-
-    SDL_Event down = cPointerButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 60, 70, 1);
-    sdlgui_process_event(gui, &down);
-    REQUIRE(state.starts == 1);
-    REQUIRE(state.start.button == SDLGUI_POINTER_BUTTON_LEFT);
-    REQUIRE(state.start.window_x == 60);
-    REQUIRE(state.start.window_y == 70);
-    REQUIRE(state.start.local_x == 10);
-    REQUIRE(state.start.local_y == 20);
-    REQUIRE(state.start.click_count == 1);
-
-    /* Drag auto-captured: move far outside the element bounds. */
-    SDL_Event motionOutside = cPointerMotion(400, 300);
-    sdlgui_process_event(gui, &motionOutside);
-    REQUIRE(state.moves == 1);
-    REQUIRE(state.move.window_x == 400);
-    REQUIRE(state.move.window_y == 300);
-    REQUIRE(state.move.local_x == 350);
-    REQUIRE(state.move.local_y == 250);
-    REQUIRE(state.move.button == SDLGUI_POINTER_BUTTON_NONE);
-
-    SDL_Event upOutside = cPointerButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 400, 300, 1);
-    sdlgui_process_event(gui, &upOutside);
-    REQUIRE(state.ends == 1);
-    REQUIRE(state.end.button == SDLGUI_POINTER_BUTTON_LEFT);
-    REQUIRE(state.end.window_x == 400);
-    REQUIRE(state.end.window_y == 300);
-    REQUIRE(state.end.local_x == 350);
-    REQUIRE(state.end.local_y == 250);
-
-    /* Capture released after the drag ends. */
-    SDL_Event lateMotion = cPointerMotion(410, 310);
-    SDL_Event lateUp = cPointerButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 410, 310, 1);
-    sdlgui_process_event(gui, &lateMotion);
-    sdlgui_process_event(gui, &lateUp);
-    REQUIRE(state.moves == 1);
-    REQUIRE(state.ends == 1);
-
-    /* Clearing drag_move stops move calls but start/end still fire. */
-    sdlgui_element_set_on_drag_move(element, nullptr, nullptr);
-    sdlgui_process_event(gui, &down);
-    sdlgui_process_event(gui, &motionOutside);
-    sdlgui_process_event(gui, &upOutside);
-    REQUIRE(state.starts == 2);
-    REQUIRE(state.moves == 1);
-    REQUIRE(state.ends == 2);
-
-    /* Clearing all drag callbacks stops the gesture entirely. */
-    sdlgui_element_set_on_drag_start(element, nullptr, nullptr);
-    sdlgui_element_set_on_drag_end(element, nullptr, nullptr);
-    sdlgui_process_event(gui, &down);
-    sdlgui_process_event(gui, &motionOutside);
-    sdlgui_process_event(gui, &upOutside);
-    REQUIRE(state.starts == 2);
-    REQUIRE(state.moves == 1);
-    REQUIRE(state.ends == 2);
-
-    sdlgui_destroy(gui);
-}
-
 TEST_CASE("C API - Cursor shapes and manager resolution", "[c_api][pointer][cursor]") {
     sdlgui_t gui = sdlgui_create("CursorShape", 800, 600, 0);
     REQUIRE(gui != nullptr);
@@ -4621,13 +4505,6 @@ TEST_CASE("C API - Pointer and cursor invalid handles record errors",
     REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
     sdlgui_element_set_on_hover_leave(nullptr, dummy, &dummyCalls);
     REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
-    sdlgui_element_set_on_drag_start(nullptr, dummy, &dummyCalls);
-    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
-    sdlgui_element_set_on_drag_move(nullptr, dummy, &dummyCalls);
-    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
-    sdlgui_element_set_on_drag_end(nullptr, dummy, &dummyCalls);
-    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
-
     sdlgui_element_set_cursor_shape(nullptr, SDLGUI_CURSOR_SHAPE_TEXT);
     REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
     REQUIRE(sdlgui_element_get_cursor_shape(nullptr) == SDLGUI_CURSOR_DEFAULT);

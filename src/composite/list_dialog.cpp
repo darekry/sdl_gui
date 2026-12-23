@@ -34,7 +34,6 @@ ListDialog* ListDialog::create(GUIManager& manager,
     ListDialog* raw = dialog.get();
     raw->setItems(std::move(items));
     manager.addElement(std::move(dialog));
-    manager.setKeyboardFocus(raw->getListView());
     return raw;
 }
 
@@ -71,11 +70,13 @@ ListDialog::ListDialog(GUIManager& manager, int x, int y, int width, int height,
 
     auto okBtn = std::make_unique<Button>(manager, 0, 0, 84, 30, "OK");
     okBtn->setID("list_dialog_ok");
+    okBtn->setDialogButtonRole(DialogButtonRole::Default);
     m_okBtn = okBtn.get();
     addChild(std::move(okBtn));
 
     auto cancelBtn = std::make_unique<Button>(manager, 0, 0, 84, 30, "Cancel");
     cancelBtn->setID("list_dialog_cancel");
+    cancelBtn->setDialogButtonRole(DialogButtonRole::Cancel);
     m_cancelBtn = cancelBtn.get();
     addChild(std::move(cancelBtn));
 
@@ -86,38 +87,23 @@ ListDialog::ListDialog(GUIManager& manager, int x, int y, int width, int height,
         onCancel();
     });
 
-    m_listView->setOnRowSelectionChangeWithId(
-        [this](ListView*, size_t row, const std::string&) {
-            syncCurrentFlags();
-            if (m_syncingSelection || !m_onSelectionChange) {
+    m_listView->setOnSelectionChangeWithId(
+        [this](StringGrid*, SelectionRange range, const std::string& id) {
+            if (!m_onSelectionChange || !m_listView) {
                 return;
             }
-            if (row >= m_items.size() || !m_items[row].enabled) {
+            const size_t row = range.start.row;
+            if (row >= m_listView->getItemCount() || !m_listView->isRowEnabled(row)) {
                 return;
             }
-            m_onSelectionChange(this, m_items[row].id, row);
+            m_onSelectionChange(this, id, row);
         });
     m_listView->setOnRowActivateWithId(
         [this](ListView*, size_t row, const std::string&) {
             activateRow(row);
         });
 
-    // Focus can sit on the ListView or a button; both consume Esc locally so
-    // the modal cancel path works even though EventDispatcher routes keys
-    // straight to the focused child.
-    auto escapeHook = [this](const SDL_Event& e, int, int, void*) {
-        if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) {
-            onCancel();
-            return true;
-        }
-        return false;
-    };
-    m_listView->setEventHook(escapeHook);
-    m_okBtn->setEventHook(escapeHook);
-    m_cancelBtn->setEventHook(escapeHook);
-
     layoutChildren();
-    manager.setKeyboardFocus(m_listView);
 }
 
 void ListDialog::setTitle(std::string_view title) {
@@ -147,108 +133,104 @@ void ListDialog::setPrompt(std::string_view prompt) {
 }
 
 void ListDialog::setItems(std::vector<ListDialogItem> items) {
-    m_items = std::move(items);
     if (!m_listView) {
         return;
     }
 
     std::vector<ListView::Item> viewItems;
-    viewItems.reserve(m_items.size());
-    for (const ListDialogItem& item : m_items) {
+    viewItems.reserve(items.size());
+    size_t target = items.size();
+    for (size_t i = 0; i < items.size(); ++i) {
+        const ListDialogItem& item = items[i];
         RowMetadata meta;
         meta.id = item.id;
         meta.enabled = item.enabled;
-        meta.current = item.current;
-        viewItems.push_back(ListView::Item{item.text, std::move(meta)});
-    }
-
-    const bool wasSyncing = m_syncingSelection;
-    m_syncingSelection = true;
-    m_listView->setItems(std::move(viewItems));
-
-    size_t target = m_items.size();
-    for (size_t i = 0; i < m_items.size(); ++i) {
-        if (m_items[i].enabled && m_items[i].current) {
+        viewItems.push_back(makeListViewItem(item.text, std::move(meta)));
+        if (target == items.size() && item.enabled && item.current) {
             target = i;
-            break;
         }
     }
-    if (target == m_items.size()) {
-        for (size_t i = 0; i < m_items.size(); ++i) {
-            if (m_items[i].enabled) {
+    if (target == items.size()) {
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (items[i].enabled) {
                 target = i;
                 break;
             }
         }
     }
-    if (target < m_items.size()) {
+    m_listView->setItems(std::move(viewItems));
+    if (target < items.size()) {
         m_listView->setSelectedRow(target);
     }
-    m_syncingSelection = wasSyncing;
-    syncCurrentFlags();
     markDirty();
 }
 
 void ListDialog::addItem(ListDialogItem item) {
-    const size_t newIndex = m_items.size();
-    m_items.push_back(std::move(item));
-    const ListDialogItem& added = m_items.back();
-
     if (!m_listView) {
         return;
     }
-
+    const size_t newIndex = m_listView->getItemCount();
     RowMetadata meta;
-    meta.id = added.id;
-    meta.enabled = added.enabled;
-    meta.current = added.current;
+    meta.id = item.id;
+    meta.enabled = item.enabled;
+    const bool selectNewCurrent = item.enabled && item.current;
+    m_listView->addItem(makeListViewItem(std::move(item.text), std::move(meta)));
 
-    const bool wasSyncing = m_syncingSelection;
-    m_syncingSelection = true;
-    m_listView->addItem(ListView::Item{added.text, std::move(meta)});
-
-    const bool selectNewCurrent = added.enabled && added.current;
     if (selectNewCurrent) {
         m_listView->setSelectedRow(newIndex);
     } else if (!m_listView->getSelectedRow()) {
-        for (size_t i = 0; i < m_items.size(); ++i) {
-            if (m_items[i].enabled) {
+        const size_t count = m_listView->getItemCount();
+        for (size_t i = 0; i < count; ++i) {
+            if (m_listView->isRowEnabled(i)) {
                 m_listView->setSelectedRow(i);
                 break;
             }
         }
     }
-    m_syncingSelection = wasSyncing;
-    syncCurrentFlags();
     markDirty();
 }
 
 void ListDialog::clearItems() {
-    m_items.clear();
     if (m_listView) {
-        const bool wasSyncing = m_syncingSelection;
-        m_syncingSelection = true;
         m_listView->clearItems();
-        m_syncingSelection = wasSyncing;
     }
     markDirty();
+}
+
+std::vector<ListDialogItem> ListDialog::getItems() const {
+    std::vector<ListDialogItem> items;
+    if (!m_listView) {
+        return items;
+    }
+    const size_t count = m_listView->getItemCount();
+    const std::optional<size_t> selected = m_listView->getSelectedRow();
+    items.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        ListDialogItem item;
+        item.id = std::string(m_listView->getRowId(i));
+        item.text = std::string(m_listView->getItem(i));
+        item.enabled = m_listView->isRowEnabled(i);
+        item.current = selected && *selected == i;
+        items.push_back(std::move(item));
+    }
+    return items;
 }
 
 bool ListDialog::setSelectedId(std::string_view id) {
     if (!m_listView) {
         return false;
     }
-    for (size_t i = 0; i < m_items.size(); ++i) {
-        if (std::string_view(m_items[i].id) != id) {
+    const size_t count = m_listView->getItemCount();
+    for (size_t i = 0; i < count; ++i) {
+        if (std::string_view(m_listView->getRowId(i)) != id) {
             continue;
         }
-        if (!m_items[i].enabled) {
+        if (!m_listView->isRowEnabled(i)) {
             return false;
         }
         if (m_listView->getSelectedRow() != i) {
             m_listView->setSelectedRow(i);
         }
-        syncCurrentFlags();
         return m_listView->getSelectedRow() == i;
     }
     return false;
@@ -259,10 +241,10 @@ std::optional<size_t> ListDialog::getSelectedIndex() const {
         return std::nullopt;
     }
     const auto row = m_listView->getSelectedRow();
-    if (!row || *row >= m_items.size()) {
+    if (!row || *row >= m_listView->getItemCount()) {
         return std::nullopt;
     }
-    if (!m_items[*row].enabled) {
+    if (!m_listView->isRowEnabled(*row)) {
         return std::nullopt;
     }
     return row;
@@ -270,10 +252,10 @@ std::optional<size_t> ListDialog::getSelectedIndex() const {
 
 std::optional<std::string> ListDialog::getSelectedId() const {
     const auto index = getSelectedIndex();
-    if (!index) {
+    if (!index || !m_listView) {
         return std::nullopt;
     }
-    return m_items[*index].id;
+    return std::string(m_listView->getRowId(*index));
 }
 
 bool ListDialog::confirmSelection() {
@@ -281,13 +263,13 @@ bool ListDialog::confirmSelection() {
         return false;
     }
     const auto index = getSelectedIndex();
-    if (!index) {
+    if (!index || !m_listView) {
         return false;
     }
 
     m_confirming = true;
     const size_t selected = *index;
-    const std::string id = m_items[selected].id;
+    const std::string id(m_listView->getRowId(selected));
     m_result = static_cast<int>(selected);
     if (m_onSelect) {
         m_onSelect(this, id, selected);
@@ -323,19 +305,12 @@ void ListDialog::setButtonLabels(std::string_view okLabel, std::string_view canc
     layoutChildren();
 }
 
-void ListDialog::syncCurrentFlags() {
-    const std::optional<size_t> selected =
-        m_listView ? m_listView->getSelectedRow() : std::nullopt;
-    for (size_t i = 0; i < m_items.size(); ++i) {
-        m_items[i].current = selected && *selected == i;
-    }
-}
-
 void ListDialog::activateRow(size_t row) {
-    if (!m_isOpen || row >= m_items.size() || !m_items[row].enabled) {
+    if (!m_isOpen || !m_listView || row >= m_listView->getItemCount() ||
+        !m_listView->isRowEnabled(row)) {
         return;
     }
-    if (m_listView && m_listView->getSelectedRow() != row) {
+    if (m_listView->getSelectedRow() != row) {
         m_listView->setSelectedRow(row);
     }
     confirmSelection();
@@ -400,6 +375,23 @@ void ListDialog::layoutChildren() {
         const StackLayout strip(StackLayout::Direction::Horizontal, 10,
                                 0, 0, kPad, 0, StackLayout::Align::End);
         strip.arrangeStrip(std::vector<GUIElement*>{m_okBtn, m_cancelBtn}, m_width, buttonY);
+    }
+}
+
+void ListDialog::draw(SDL_Renderer* renderer) {
+    Panel::draw(renderer);
+    const Style& style = getComposedStyleRef(m_state);
+    // Use the dialog surface fillColor for the title strip when a title is
+    // shown (theme-driven header), and sync the title label textColor.
+    if (style.fillColor && m_titleLabel && !m_title.empty()) {
+        const int barHeight = m_titleLabel->getY() + m_titleLabel->getHeight() + 6;
+        if (barHeight > 0) {
+            SetDrawColor(renderer, *style.fillColor);
+            RenderFillRect(renderer, SDL_Rect{0, 0, m_width, barHeight});
+        }
+    }
+    if (m_titleLabel) {
+        syncLabelTextColor(*m_titleLabel, style, m_appliedTitleColor);
     }
 }
 

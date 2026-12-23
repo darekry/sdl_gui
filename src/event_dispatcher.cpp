@@ -73,16 +73,6 @@ PointerEvent localizedEvent(const GUIElement* target, PointerEvent pe) {
     return pe;
 }
 
-const GUIElement::PointerCallback* pointerCallbackForEvent(const GUIElement* element, Uint32 type) {
-    switch (type) {
-        case SDL_EVENT_MOUSE_BUTTON_DOWN: return &element->getOnPointerDown();
-        case SDL_EVENT_MOUSE_BUTTON_UP: return &element->getOnPointerUp();
-        case SDL_EVENT_MOUSE_MOTION: return &element->getOnPointerMove();
-        case SDL_EVENT_MOUSE_WHEEL: return &element->getOnWheel();
-        default: return nullptr;
-    }
-}
-
 SDL_SystemCursor systemCursorFor(CursorShape shape) {
     switch (shape) {
         case CursorShape::Pointer: return SDL_SYSTEM_CURSOR_POINTER;
@@ -97,13 +87,24 @@ SDL_SystemCursor systemCursorFor(CursorShape shape) {
     }
 }
 
-int elementDepth(const GUIElement* element) {
-    int depth = 0;
-    for (const GUIElement* cur = element; cur; cur = cur->getParent()) ++depth;
-    return depth;
-}
-
 } // namespace
+
+const PointerCallback* EventDispatcher::pointerCallbackForEvent(const GUIElement* element,
+                                                                 Uint32 type) {
+    if (!element) return nullptr;
+    switch (type) {
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            return element->pointerCallback(GUIElement::PointerCallbackKind::Down);
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            return element->pointerCallback(GUIElement::PointerCallbackKind::Up);
+        case SDL_EVENT_MOUSE_MOTION:
+            return element->pointerCallback(GUIElement::PointerCallbackKind::Move);
+        case SDL_EVENT_MOUSE_WHEEL:
+            return element->pointerCallback(GUIElement::PointerCallbackKind::Wheel);
+        default:
+            return nullptr;
+    }
+}
 
 EventDispatcher::~EventDispatcher() {
     if (m_systemCursor) {
@@ -123,15 +124,20 @@ bool EventDispatcher::dispatch(const SDL_Event& event) {
     // feed the same hover/cursor resolution as motion/buttons.
     if (isMouseEvent(event) || event.type == SDL_EVENT_MOUSE_WHEEL) {
         if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-            m.m_mouseX = eventX(event);
-            m.m_mouseY = eventY(event);
+            // Synthetic wheel events may omit pointer coordinates; keep the
+            // last known mouse position in that case.
+            if (event.wheel.mouse_x != 0.0f || event.wheel.mouse_y != 0.0f) {
+                m.m_mouseX = eventX(event);
+                m.m_mouseY = eventY(event);
+            }
         } else {
             m.updateMousePosition(event);
         }
         const int x = eventX(event);
         const int y = eventY(event);
-        updateHoverCallbacks(x, y, modal);
-        updateCursorShapeForPosition(x, y);
+        GUIElement* hit = targetElementAt(x, y, modal);
+        updateHoverCallbacks(x, y, modal, hit);
+        updateCursorShapeForPosition(x, y, modal, hit);
     }
 
     // 1. Mouse events --------------------------------------------------------
@@ -155,7 +161,7 @@ bool EventDispatcher::dispatch(const SDL_Event& event) {
             }
             const int x = eventX(event);
             const int y = eventY(event);
-            if (!captureOwner() && !modal->findElementAt(x, y)) {
+            if (!captureOwner() && !targetElementAt(x, y, modal)) {
                 return true;
             }
         }
@@ -167,53 +173,25 @@ bool EventDispatcher::dispatch(const SDL_Event& event) {
             // Pointer callbacks on the capture owner: a true return skips the
             // normal handleEvent() call for this event. Capture moves/ups are
             // routed only to the owner (no bubbling while captured).
-            if (const GUIElement::PointerCallback* cb = pointerCallbackForEvent(capture, event.type)) {
+            if (const PointerCallback* cb = pointerCallbackForEvent(capture, event.type)) {
                 if (*cb && (*cb)(capture, localizedEvent(capture, base))) {
                     consumed = true;
                 }
             }
             const bool pointerConsumed = consumed;
 
-            if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
-                event.button.button == SDL_BUTTON_LEFT && m_pointerDragOwner.valid()) {
-                GUIElement* dragOwner = m_manager.resolve(m_pointerDragOwner);
-                if (dragOwner == capture) {
-                    if (finishPointerDrag(capture, localizedEvent(capture, base))) {
-                        consumed = true;
-                    }
-                } else {
-                    cancelPointerDrag();
-                }
-            }
-
-            // Legacy handler runs before the drag hooks (unless a pointer
+            // Legacy handler runs before the drag virtual (unless a pointer
             // callback consumed the event), preserving the existing contract:
             // onDragMove() runs even if the handler consumed the event.
             if (!pointerConsumed) {
                 if (capture->handleEvent(event)) consumed = true;
             }
 
-            // PointerCapture drag gesture: move callbacks keep firing outside
-            // the owner when moveOutside is set. Both the new callback and
-            // the legacy onDragMove() virtual stay alive even when a generic
-            // handler consumed the event (state/hover logic and drag
-            // semantics are separate).
+            // PointerCapture drag hook: onDragMove() keeps firing outside the
+            // owner when moveOutside is set.
             if (event.type == SDL_EVENT_MOUSE_MOTION) {
                 const int x = eventX(event);
                 const int y = eventY(event);
-                if (m_pointerDragOwner.valid()) {
-                    GUIElement* dragOwner = m_manager.resolve(m_pointerDragOwner);
-                    if (!dragOwner || dragOwner != capture) {
-                        cancelPointerDrag();
-                    } else if (m_capture.moveOutside || dragOwner->contains(x, y)) {
-                        PointerEvent dragEvent = localizedEvent(dragOwner, base);
-                        m_lastDragEvent = dragEvent;
-                        const GUIElement::PointerCallback& cb = dragOwner->getOnDragMove();
-                        if (cb && cb(dragOwner, dragEvent)) {
-                            consumed = true;
-                        }
-                    }
-                }
                 if (m_capture.moveOutside || capture->contains(x, y)) {
                     if (capture->onDragMove(x, y)) consumed = true;
                 }
@@ -234,16 +212,6 @@ bool EventDispatcher::dispatch(const SDL_Event& event) {
         // legacy handleEvent() propagation entirely.
         if (dispatchPointerBubbling(event, eventX(event), eventY(event), modal)) {
             return true;
-        }
-
-        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
-            event.button.button == SDL_BUTTON_LEFT) {
-            if (GUIElement* dragTarget = findDragTarget(eventX(event), eventY(event), modal)) {
-                const PointerEvent base = makePointerEvent(event, eventX(event), eventY(event));
-                if (startPointerDrag(dragTarget, base, eventX(event), eventY(event))) {
-                    return true;
-                }
-            }
         }
     }
     // 2. Keyboard events -----------------------------------------------------
@@ -299,7 +267,7 @@ bool EventDispatcher::dispatch(const SDL_Event& event) {
     }
     // 2b. Wheel pointer callbacks (legacy wheel handling stays below) --------
     else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-        if (modal && !modal->findElementAt(eventX(event), eventY(event))) {
+        if (modal && !targetElementAt(eventX(event), eventY(event), modal)) {
             return true;
         }
         if (dispatchPointerBubbling(event, eventX(event), eventY(event), modal)) {
@@ -332,7 +300,7 @@ bool EventDispatcher::dispatch(const SDL_Event& event) {
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && m.getKeyboardFocus()) {
         const int x = eventX(event);
         const int y = eventY(event);
-        GUIElement* hit = modal ? modal->findElementAt(x, y) : m.findElementAt(x, y);
+        GUIElement* hit = targetElementAt(x, y, modal);
         bool click_on_focusable = false;
         for (GUIElement* cur = hit; cur; cur = cur->getParent()) {
             if (cur->canGetKeyboardFocus()) {
@@ -348,15 +316,85 @@ bool EventDispatcher::dispatch(const SDL_Event& event) {
     return false;
 }
 GUIElement* EventDispatcher::hitTest(int x, int y) const {
-    return m_manager.findElementAt(x, y);
+    return m_manager.hitElementAt(x, y, nullptr);
+}
+
+GUIElement* EventDispatcher::targetElementAt(int x, int y, const GUIElement* modal) const {
+    return m_manager.hitElementAt(x, y, modal);
+}
+
+void EventDispatcher::refreshHover() {
+    GUIElement* modal = m_manager.getActiveModal();
+    int x = 0;
+    int y = 0;
+    m_manager.getMousePosition(x, y);
+    updateHoverCallbacks(x, y, modal, targetElementAt(x, y, modal));
+}
+
+void EventDispatcher::dropHoveredSubtree(GUIElement* root) {
+    if (!root || m_hoveredElements.empty()) return;
+
+    int x = 0;
+    int y = 0;
+    m_manager.getMousePosition(x, y);
+    const uint32_t modifiers = static_cast<uint32_t>(SDL_GetModState());
+
+    auto inSubtree = [root](const GUIElement* element) {
+        for (const GUIElement* current = element; current; current = current->getParent()) {
+            if (current == root) return true;
+        }
+        return false;
+    };
+    auto depthOf = [](const GUIElement* element) {
+        int depth = 0;
+        for (const GUIElement* current = element; current; current = current->getParent()) {
+            ++depth;
+        }
+        return depth;
+    };
+
+    std::vector<ElementHandle> leaves;
+    std::vector<ElementHandle> remaining;
+    for (const ElementHandle& handle : m_hoveredElements) {
+        GUIElement* element = m_manager.resolve(handle);
+        if (element && inSubtree(element)) {
+            leaves.push_back(handle);
+        } else if (element) {
+            remaining.push_back(handle);
+        }
+    }
+    m_hoveredElements = std::move(remaining);
+    std::stable_sort(leaves.begin(), leaves.end(), [&](const ElementHandle& a, const ElementHandle& b) {
+        GUIElement* ea = m_manager.resolve(a);
+        GUIElement* eb = m_manager.resolve(b);
+        return depthOf(ea) > depthOf(eb);
+    });
+
+    for (const ElementHandle& handle : leaves) {
+        GUIElement* element = m_manager.resolve(handle);
+        if (!element) continue;
+        const PointerCallback* cb = element->pointerCallback(GUIElement::PointerCallbackKind::HoverLeave);
+        if (!cb || !*cb) continue;
+        PointerEvent ev;
+        ev.windowX = x;
+        ev.windowY = y;
+        const SDL_Point local = element->toLocalCoords(x, y);
+        ev.localX = local.x;
+        ev.localY = local.y;
+        ev.modifiers = modifiers;
+        (*cb)(element, ev);
+    }
+}
+
+void EventDispatcher::clearHoveredElements() {
+    m_hoveredElements.clear();
 }
 
 GUIElement* EventDispatcher::contextTargetAt(int x, int y) const {
     GUIElement* modal = m_manager.getActiveModal();
-    GUIElement* hit = modal ? modal->findElementAt(x, y) : hitTest(x, y);
+    GUIElement* hit = targetElementAt(x, y, modal);
     for (GUIElement* current = hit; current; current = current->getParent()) {
-        if (current->isEnabled() && current->isEffectivelyVisible() &&
-            current->hasContextMenu()) {
+        if (current->isInteractive() && current->hasContextMenu()) {
             return current;
         }
         if (current == modal) break;
@@ -373,10 +411,10 @@ bool EventDispatcher::dispatchContextMenuAt(int x, int y) {
 bool EventDispatcher::dispatchPointerBubbling(const SDL_Event& event, int x, int y,
                                                GUIElement* modal) {
     const PointerEvent base = makePointerEvent(event, x, y);
-    GUIElement* hit = modal ? modal->findElementAt(x, y) : hitTest(x, y);
+    GUIElement* hit = targetElementAt(x, y, modal);
     for (GUIElement* current = hit; current; current = current->getParent()) {
-        if (current->isPointerInputEligible() && current->contains(x, y)) {
-            const GUIElement::PointerCallback* cb = pointerCallbackForEvent(current, event.type);
+        if (current->isInteractive() && current->contains(x, y)) {
+            const PointerCallback* cb = pointerCallbackForEvent(current, event.type);
             if (cb && *cb && (*cb)(current, localizedEvent(current, base))) {
                 return true;
             }
@@ -386,58 +424,66 @@ bool EventDispatcher::dispatchPointerBubbling(const SDL_Event& event, int x, int
     return false;
 }
 
-void EventDispatcher::updateHoverCallbacks(int x, int y, GUIElement* modal) {
-    if (m_manager.m_pointerHoverElements.empty()) return;
-
-    // Deterministic ordering: leaves fire deepest-first, then enters fire
-    // deepest-first (child before parent).
-    std::vector<ElementHandle> handles = m_manager.m_pointerHoverElements;
-    struct PendingHover {
-        ElementHandle handle;
-        int depth = 0;
-        bool enter = false;
+void EventDispatcher::updateHoverCallbacks(int x, int y, GUIElement* modal, GUIElement* hit) {
+    // Desired hover chain from the single hit test: deepest-first.
+    std::vector<ElementHandle> desired;
+    auto hasHoverCallback = [](const GUIElement* element) {
+        return element->pointerCallback(GUIElement::PointerCallbackKind::HoverEnter) ||
+               element->pointerCallback(GUIElement::PointerCallbackKind::HoverLeave);
     };
-    std::vector<PendingHover> leaves;
-    std::vector<PendingHover> enters;
-
-    for (const ElementHandle& handle : handles) {
-        GUIElement* element = m_manager.resolve(handle);
-        if (!element) continue;
-        if (modal && !GUIManager::isInSubtree(element, modal)) {
-            // Blocked background: drop hover state silently, never fire its
-            // enter/leave callbacks while the modal is active.
-            if (element->isPointerHovered()) {
-                element->m_pointerHovered = false;
-            }
-            continue;
+    for (GUIElement* current = hit; current; current = current->getParent()) {
+        if (current->isInteractive() && current->contains(x, y) && hasHoverCallback(current)) {
+            desired.push_back(m_manager.getHandle(current));
         }
-        const bool shouldHover = element->isPointerInputEligible() && element->contains(x, y);
-        if (element->isPointerHovered() == shouldHover) continue;
-        PendingHover pending{handle, elementDepth(element), shouldHover};
-        (shouldHover ? enters : leaves).push_back(pending);
+        if (current == modal) break;
     }
 
-    auto byDepthDescending = [](const PendingHover& a, const PendingHover& b) {
-        return a.depth > b.depth;
+    auto containsHandle = [](const std::vector<ElementHandle>& list, ElementHandle handle) {
+        return std::find(list.begin(), list.end(), handle) != list.end();
     };
-    std::stable_sort(leaves.begin(), leaves.end(), byDepthDescending);
-    std::stable_sort(enters.begin(), enters.end(), byDepthDescending);
 
     const uint32_t modifiers = static_cast<uint32_t>(SDL_GetModState());
-    for (const PendingHover& pending : leaves) {
-        if (GUIElement* element = m_manager.resolve(pending.handle)) {
-            element->updatePointerHover(false, x, y, modifiers);
-        }
+    auto fireHover = [&](GUIElement* element, GUIElement::PointerCallbackKind kind) {
+        const PointerCallback* cb = element->pointerCallback(kind);
+        if (!cb || !*cb) return;
+        PointerEvent ev;
+        ev.windowX = x;
+        ev.windowY = y;
+        const SDL_Point local = element->toLocalCoords(x, y);
+        ev.localX = local.x;
+        ev.localY = local.y;
+        ev.modifiers = modifiers;
+        (*cb)(element, ev);
+    };
+
+    std::vector<ElementHandle> previous = std::move(m_hoveredElements);
+    m_hoveredElements.clear();
+
+    // Leaves: previous order is deepest-first; never fire background leaves
+    // while a modal owns input (modal activation already cleared them).
+    for (const ElementHandle& handle : previous) {
+        if (containsHandle(desired, handle)) continue;
+        GUIElement* element = m_manager.resolve(handle);
+        if (!element) continue;
+        if (modal && !GUIManager::isInSubtree(element, modal)) continue;
+        fireHover(element, GUIElement::PointerCallbackKind::HoverLeave);
     }
-    for (const PendingHover& pending : enters) {
-        if (GUIElement* element = m_manager.resolve(pending.handle)) {
-            element->updatePointerHover(true, x, y, modifiers);
+
+    // Enters: desired order is deepest-first; only fire for newly hovered.
+    for (const ElementHandle& handle : desired) {
+        GUIElement* element = m_manager.resolve(handle);
+        if (!element) continue;
+        const bool wasHovered = containsHandle(previous, handle);
+        m_hoveredElements.push_back(handle);
+        if (!wasHovered) {
+            fireHover(element, GUIElement::PointerCallbackKind::HoverEnter);
         }
     }
 }
 
-void EventDispatcher::updateCursorShapeForPosition(int x, int y) {
-    const CursorShape shape = m_manager.getCursorShapeAt(x, y);
+void EventDispatcher::updateCursorShapeForPosition(int x, int y, GUIElement* modal,
+                                                    GUIElement* hit) {
+    const CursorShape shape = m_manager.cursorShapeForHit(hit, x, y, modal);
     m_manager.m_hoveredCursorShape = shape;
 
     Cursor* overlay = m_manager.getCursor();
@@ -475,74 +521,6 @@ void EventDispatcher::applySystemCursor(CursorShape shape) {
     SDL_SetCursor(created);
 }
 
-GUIElement* EventDispatcher::findDragTarget(int x, int y, GUIElement* modal) const {
-    GUIElement* hit = modal ? modal->findElementAt(x, y) : hitTest(x, y);
-    for (GUIElement* current = hit; current; current = current->getParent()) {
-        if (current->isPointerInputEligible() && current->contains(x, y) &&
-            current->hasAnyDragCallback()) {
-            return current;
-        }
-        if (current == modal) break;
-    }
-    return nullptr;
-}
-
-bool EventDispatcher::startPointerDrag(GUIElement* owner, const PointerEvent& base,
-                                       int /*x*/, int /*y*/) {
-    if (!owner) return false;
-    m_pointerDragOwner = m_manager.getHandle(owner);
-    const PointerEvent dragEvent = localizedEvent(owner, base);
-    m_lastDragEvent = dragEvent;
-
-    bool consumed = false;
-    const GUIElement::PointerCallback& startCb = owner->getOnDragStart();
-    if (startCb && startCb(owner, dragEvent)) {
-        consumed = true;
-    }
-
-    if (m_pointerDragOwner.valid() && m_manager.resolve(m_pointerDragOwner) == owner &&
-        owner->isPointerInputEligible()) {
-        capture(owner, true, true);
-    } else {
-        m_pointerDragOwner = ElementHandle{};
-    }
-    return consumed;
-}
-
-bool EventDispatcher::finishPointerDrag(GUIElement* owner, const PointerEvent& event) {
-    if (!m_pointerDragOwner.valid()) return false;
-    GUIElement* dragOwner = m_manager.resolve(m_pointerDragOwner);
-    m_pointerDragOwner = ElementHandle{};
-    GUIElement* target = dragOwner ? dragOwner : owner;
-    if (!target) return false;
-    const PointerEvent dragEvent = localizedEvent(target, event);
-    m_lastDragEvent = dragEvent;
-    const GUIElement::PointerCallback& cb = target->getOnDragEnd();
-    if (cb && cb(target, dragEvent)) return true;
-    return false;
-}
-
-void EventDispatcher::cancelPointerDrag() {
-    if (!m_pointerDragOwner.valid()) return;
-    GUIElement* owner = m_manager.resolve(m_pointerDragOwner);
-    m_pointerDragOwner = ElementHandle{};
-    if (!owner) return;
-    PointerEvent event = m_lastDragEvent;
-    event = localizedEvent(owner, event);
-    event.button = PointerButton::None;
-    event.clickCount = 0;
-    event.wheelX = 0.0f;
-    event.wheelY = 0.0f;
-    const GUIElement::PointerCallback& cb = owner->getOnDragEnd();
-    if (cb) {
-        cb(owner, event);
-    }
-}
-
-bool EventDispatcher::pointerDragActive() const {
-    return m_pointerDragOwner.valid() && m_manager.resolve(m_pointerDragOwner) != nullptr;
-}
-
 void EventDispatcher::capture(GUIElement* owner, bool moveOutside, bool autoReleaseOnUp) {
     GUIElement* current = captureOwner();
     if (current == owner) {
@@ -553,7 +531,6 @@ void EventDispatcher::capture(GUIElement* owner, bool moveOutside, bool autoRele
     if (current) {
         m_capture.owner = ElementHandle{};
         current->onMouseCaptureLost();
-        cancelPointerDrag();
     }
     m_capture.owner = owner ? m_manager.getHandle(owner) : ElementHandle{};
     m_capture.moveOutside = moveOutside;
@@ -567,10 +544,8 @@ void EventDispatcher::release() {
     if (GUIElement* current = captureOwner()) {
         m_capture = PointerCapture{};
         current->onMouseCaptureLost();
-        cancelPointerDrag();
     } else {
         m_capture = PointerCapture{};
-        cancelPointerDrag();
     }
 }
 

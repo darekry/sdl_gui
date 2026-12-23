@@ -15,33 +15,44 @@ ListView::ListView(GUIManager& manager, int x, int y, int width, int height)
     int actualWidth = width - 16;  // Leave space for vertical slider
     setColumnWidth(0, actualWidth);
     
-    setOnCellClick([this](StringGrid*, CellCoord cell) {
-        if (m_onRowClick) {
-            m_onRowClick(this, cell.row);
-        }
-    });
     setOnCellClickWithId([this](StringGrid*, CellCoord cell, const std::string& rowId) {
-        if (m_onRowClickWithId) {
-            m_onRowClickWithId(this, cell.row, rowId);
-        }
-    });
-    
-    setOnCellDoubleClick([this](StringGrid*, CellCoord cell) {
-        if (m_onRowDoubleClick) {
-            m_onRowDoubleClick(this, cell.row);
-        }
-        if (m_onRowActivate) {
-            m_onRowActivate(this, cell.row);
-        }
+        emitRowClick(cell.row, rowId);
     });
     setOnCellDoubleClickWithId([this](StringGrid*, CellCoord cell, const std::string& rowId) {
-        if (m_onRowDoubleClickWithId) {
-            m_onRowDoubleClickWithId(this, cell.row, rowId);
-        }
-        if (m_onRowActivateWithId) {
-            m_onRowActivateWithId(this, cell.row, rowId);
-        }
+        emitRowDoubleClick(cell.row, rowId);
+        emitRowActivate(cell.row, rowId);
     });
+}
+
+void ListView::emitRowClick(size_t row, const std::string& rowId) {
+    if (m_onRowClick) {
+        m_onRowClick(this, row);
+    }
+    if (m_onRowClickWithId) {
+        m_onRowClickWithId(this, row, rowId);
+    }
+}
+
+void ListView::emitRowDoubleClick(size_t row, const std::string& rowId) {
+    if (m_onRowDoubleClick) {
+        m_onRowDoubleClick(this, row);
+    }
+    if (m_onRowDoubleClickWithId) {
+        m_onRowDoubleClickWithId(this, row, rowId);
+    }
+}
+
+void ListView::emitRowActivate(size_t row, const std::string& rowId) {
+    if (m_onRowActivate) {
+        m_onRowActivate(this, row);
+    }
+    if (m_onRowActivateWithId) {
+        m_onRowActivateWithId(this, row, rowId);
+    }
+}
+
+ListView::Item makeListViewItem(std::string text, RowMetadata metadata) {
+    return ListView::Item{std::move(text), std::move(metadata)};
 }
 
 void ListView::addItem(const std::string& text) {
@@ -150,27 +161,6 @@ void ListView::setOnRowActivateWithId(RowIdCallback callback) {
     m_onRowActivateWithId = std::move(callback);
 }
 
-void ListView::setOnRowSelectionChange(RowCallback callback) {
-    m_onRowSelectionChange = std::move(callback);
-}
-
-void ListView::setOnRowSelectionChangeWithId(RowIdCallback callback) {
-    m_onRowSelectionChangeWithId = std::move(callback);
-}
-
-void ListView::onSelectionDidChange(const std::optional<SelectionRange>& range, const std::string& rowId) {
-    if (!range) {
-        return;
-    }
-    const size_t row = range->start.row;
-    if (m_onRowSelectionChange) {
-        m_onRowSelectionChange(this, row);
-    }
-    if (m_onRowSelectionChangeWithId) {
-        m_onRowSelectionChangeWithId(this, row, rowId);
-    }
-}
-
 ComponentType ListView::getComponentTypeId() const {
     return ComponentType::ListView;
 }
@@ -187,13 +177,7 @@ bool ListView::handleSelf(const SDL_Event& e) {
                 if (m_onRowActivate || m_onRowActivateWithId) {
                     auto selected = getSelectedRow();
                     if (selected && isRowEnabled(*selected)) {
-                        const std::string rowId(getRowId(*selected));
-                        if (m_onRowActivate) {
-                            m_onRowActivate(this, *selected);
-                        }
-                        if (m_onRowActivateWithId) {
-                            m_onRowActivateWithId(this, *selected, rowId);
-                        }
+                        emitRowActivate(*selected, std::string(getRowId(*selected)));
                         return true;
                     }
                 }

@@ -354,9 +354,12 @@ handleEvent(e)
 - **Fokus** wyłącznie przez `manager.requestFocus(el)` (albo `setKeyboardFocus`
   jako mechaniczny prymityw do czyszczenia). `Button`/`Checkbox` **nie
   kradną** fokusu na BUTTON_DOWN — kliknięcie nie zmienia aktywnego pola
-  tekstowego. `FocusScope` (`manager.pushFocusScope()` /
-  `popFocusScope(restore)`) przywraca fokus po zamknięciu overlaya
-  (menu kontekstowe; menu bar ma równoważny, własny mechanizm).
+  tekstowego. `FocusManager` trzyma owner-tagged scope'y (`pushFocusScope(owner)`
+  / `popFocusScopeFor(owner, restore)`, plus legacy `popFocusScope(restore)`)
+  i przywraca fokus po zamknięciu overlaya tylko gdy zapisany element jest nadal
+  żywy, focusowalny, widoczny i interaktywny; w przeciwnym razie czyści fokus.
+  `ContextMenu` i `ModalDialog` używają tego samego mechanizmu (cleanup
+  przycina osierocone zakresy).
 - **PointerCapture**: `captureMouse(moveOutside=true)` + zdarzenia trafiają
   bezpośrednio do właściciela. `onDragMove(x, y)` jest wołane dla każdego
   ruchu (także poza bounds, gdy `moveOutside`), więc drag nie gubi się po
@@ -472,26 +475,34 @@ tysięcy prymitywów — koszt rośnie liniowo. Pełny opis:
 element->setOnPointerDown([](GUIElement*, const PointerEvent& e) {
     return e.button == PointerButton::Left;   // true = konsumuje
 });
-element->setOnDragMove([](GUIElement*, const PointerEvent& e) {
-    // Jedyne źródło przesunięcia: e.localX/localY (również poza bounds)
+bool MyDragWidget::handleSelf(const SDL_Event& e) {
+    GUIElement::handleSelf(e);
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && contains(e.button.x, e.button.y)) {
+        captureMouse(true);                   // PointerCapture
+        return true;
+    }
+    return false;
+}
+bool MyDragWidget::onDragMove(int x, int y) {
+    // Jedyne źródło przesunięcia (również poza bounds) — nie parsuj motion
     return true;
-});
+}
 element->setCursorShape(CursorShape::ResizeHorizontal);
 ```
 
 - `setOnPointerDown/Up/Move/Wheel` bąbelkują od najgłębszego trafionego
-  elementu do przodków (tylko efektywnie widoczne i włączone, z aktywnym
-  łańcuchem przodków); `true` konsumuje zdarzenie i pomija dalsze
-  bąbelkowanie oraz legacy `handleEvent()`. `localX/localY` są liczone per
-  odbiorca, `windowX/windowY` są współrzędnymi okna, `wheelX/wheelY` tylko dla
-  kółka.
-- `setOnHoverEnter/Leave` to notyfikacje (wynik ignorowany); wyjścia lecą
-  przed wejściami, najgłębsze pierwsze.
-- `setOnDragStart/Move/End`: LMB-down na elemencie z callbackiem drag
-  automatycznie przechwytuje mysz (`moveOutside = true`,
-  `autoReleaseOnUp = true`); `onDragMove` trwa poza bounds do puszczenia LMB
-  (lub ukrycia/wyłączenia/usunięcia elementu). Nie łącz własnego dragu z
-  ręcznym `captureMouse`, jeśli wystarczą callbacki `onDrag*`.
+  elementu do przodków (tylko elementy interaktywne: cały łańcuch widoczny,
+  włączony i niezaznaczony do usunięcia); `true` konsumuje zdarzenie i pomija
+  dalsze bąbelkowanie oraz legacy `handleEvent()`. `localX/localY` są liczone
+  per odbiorca, `windowX/windowY` są współrzędnymi okna, `wheelX/wheelY` tylko
+  dla kółka. Settery są jedynym publicznym API callbacków wskaźnika.
+- `setOnHoverEnter/Leave` to notyfikacje (wynik ignorowany); `EventDispatcher`
+  liczy cały łańcuch z jednego hit-testu: wyjścia lecą przed wejściami,
+  najgłębsze pierwsze.
+- **Drag**: `handleSelf()` na LMB-down woła `captureMouse(true)`; `PointerCapture`
+  kieruje ruch (także poza bounds, gdy `moveOutside`) do wirtualnego
+  `onDragMove(x, y)`, a `onMouseCaptureLost()` sprząta stan przy zwolnieniu,
+  ukryciu, wyłączeniu lub usunięciu elementu.
 - `setCursorShape(CursorShape)` wygrywa najgłębszy nie-`Default` kształt w
   łańcuchu hoverowanych, włączonych elementów; `manager.getHoveredCursorShape()`
   i `manager.getCursorShapeAt(x, y)` pozwalają odczytać wynik. Kształt
@@ -499,8 +510,8 @@ element->setCursorShape(CursorShape::ResizeHorizontal);
   kursor.
 - C API: `sdlgui_pointer_button_t`, `sdlgui_pointer_event_t`,
   `sdlgui_pointer_callback_t`, `sdlgui_element_set_on_pointer_*`/
-  `set_on_wheel`/`set_on_hover_*`/`set_on_drag_*`, `sdlgui_cursor_shape_t`
-  (kształt tekstowy to `SDLGUI_CURSOR_SHAPE_TEXT`; historyczne
+  `set_on_wheel`/`set_on_hover_*`, `sdlgui_cursor_shape_t` (kształt tekstowy to
+  `SDLGUI_CURSOR_SHAPE_TEXT`; historyczne
   `SDLGUI_CURSOR_TEXT = 5` należy do `sdlgui_cursor_state_t`) — patrz
   [c_api.md](c_api.md).
 
@@ -523,5 +534,5 @@ element->setCursorShape(CursorShape::ResizeHorizontal);
 | Układ nie przelicza się po zmianie widoczności/rozmiaru | Nie wołaj ręcznego `relayout_now()` — sprawdź, czy `update()`/`render()` jest w pętli (`flushLayout()`), albo wymuś `manager.flushLayout()`/`invalidateLayout()`; patrz [layouts.md](layouts.md) |
 | Tło reaguje pod dialogiem | Dialog jest modalem tylko gdy jest top-level, otwarty i widoczny (`isModal()`); ukryty/niemodalny overlay nie blokuje. ListDialog/DialogBox dodawaj jako top-level |
 | Dialog wygrywa z innym dialogiem | Wygraj najwyższy (ostatni dodany) aktywny modal; zagnieżdżone dialogi wracają fokusem do poprzedniego po zamknięciu |
-| Callback wskaźnika nie dostaje ruchu poza widgetem | Użyj `setOnDragStart/Move/End` (auto-capture) albo `captureMouse(true)` + `onDragMove(x, y)` |
+| Callback wskaźnika nie dostaje ruchu poza widgetem | Wołaj `captureMouse(true)` w `handleSelf()` na LMB-down i obsłuż `onDragMove(x, y)` / `onMouseCaptureLost()` |
 | `WorldView` nie skaluje dzieci przy zoomie | `addWorldChild()` jest 1:1 przesuwane kamerą; do zoomu użyj `createCanvasContent()` i rysuj komendy w koordynatach świata |

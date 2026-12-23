@@ -42,22 +42,23 @@ public:
     void setOnRowClickWithId(RowIdCallback callback);
     void setOnRowDoubleClickWithId(RowIdCallback callback);
     void setOnRowActivateWithId(RowIdCallback callback);
-    void setOnRowSelectionChange(RowCallback callback);
-    void setOnRowSelectionChangeWithId(RowIdCallback callback);
 
     [[nodiscard]] ComponentType getComponentTypeId() const override;
     bool handleSelf(const SDL_Event& e) override;
 
-protected:
-    void onSelectionDidChange(const std::optional<SelectionRange>& range, const std::string& rowId) override;
-
 private:
+    void emitRowClick(size_t row, const std::string& rowId);
+    void emitRowDoubleClick(size_t row, const std::string& rowId);
+    void emitRowActivate(size_t row, const std::string& rowId);
+
     RowCallback m_onRowClick;
     RowCallback m_onRowDoubleClick;
     RowCallback m_onRowActivate;
     RowIdCallback m_onRowClickWithId;
     RowIdCallback m_onRowDoubleClickWithId;
     RowIdCallback m_onRowActivateWithId;
-    RowCallback m_onRowSelectionChange;
-    RowIdCallback m_onRowSelectionChangeWithId;
 };
+
+// Shared conversion spec -> ListView::Item (used by ListDialog and
+// WidgetFactory).
+[[nodiscard]] ListView::Item makeListViewItem(std::string text, RowMetadata metadata);

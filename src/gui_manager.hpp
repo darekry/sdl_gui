@@ -182,8 +182,9 @@ public:
     // FocusScope: saves the current focus so overlays (context menu/popups)
     // can restore it on close. popFocusScope(false) drops the saved handle
     // without restoring (focus moved elsewhere meanwhile).
-    void pushFocusScope();
+    void pushFocusScope(GUIElement* owner = nullptr);
     void popFocusScope(bool restore = true);
+    bool popFocusScopeFor(GUIElement* owner, bool restore = true);
 
     void setCursor(std::unique_ptr<Cursor> new_cursor);
     [[nodiscard]] Cursor* getCursor() const { return cursor.get(); }
@@ -237,14 +238,18 @@ private:
     friend class EventDispatcher;
     friend class ModalDialog;
     void notifyDeletionPending() { ++m_pendingDeletionCount; }
-    void registerPointerHoverElement(GUIElement* element);
-    void unregisterPointerHoverElement(GUIElement* element);
 
     // Dirty top-level tracking uses generational handles: a destroyed or
     // reused element address simply resolves to null on the next flush.
     void notifyLayoutDirty(GUIElement* topLevel);
+    void runLayoutBatch(const std::vector<ElementHandle>& handles);
     std::vector<ElementHandle> m_dirtyLayoutTopLevels;
     int m_layoutFlushDepth = 0;
+
+    // One hit-test used by dispatch, hover, cursor shape and focus policy.
+    [[nodiscard]] GUIElement* hitElementAt(int x, int y, const GUIElement* modal) const;
+    [[nodiscard]] CursorShape cursorShapeForHit(GUIElement* hit, int x, int y,
+                                                const GUIElement* modal) const;
 
     // One slot per registered element. Generation bumps on unregister;
     // resolve() requires generation match + alive + ptr set.
@@ -284,24 +289,13 @@ private:
         GUIManager& m_manager;
     };
 
-    // Modal focus scopes: each active modal saves the previously focused
-    // handle and moves focus into its subtree. Scopes are popped/restored on
-    // close/hide/detach/destroy and pruned by cleanup. Handles keep stale
-    // entries harmless (no dangling pointers).
-    struct ModalScope {
-        ElementHandle modal;
-        ElementHandle savedFocus;
-    };
-    std::vector<ModalScope> m_modalScopes;
-    void notifyModalActivated(GUIElement* modal);
-    void notifyModalClosed(GUIElement* modal);
-    void notifyModalDestroyed(GUIElement* modal);
-    void removeModalScope(GUIElement* modal, bool restoreFocus);
-    void restoreModalFocus(ElementHandle saved);
-    void pruneModalScopes();
-    [[nodiscard]] bool hasModalScope(const GUIElement* modal) const;
-    [[nodiscard]] GUIElement* firstFocusableDescendant(GUIElement* root) const;
-    void collectFocusableDescendants(GUIElement* root, std::vector<GUIElement*>& out) const;
+    // Modal activation effects: one FocusManager-owned scope per active
+    // modal (saves/restores focus), release foreign capture, clear hover and
+    // focus the first focusable descendant. Deactivation pops the scope.
+    void activateModal(GUIElement* modal);
+    void deactivateModal(GUIElement* modal, bool restoreFocus = true);
+    void collectFocusableSubtree(GUIElement* root, bool includeRoot,
+                                 std::vector<GUIElement*>& out) const;
     [[nodiscard]] static bool isInSubtree(const GUIElement* element, const GUIElement* root);
 
     // Overlay views (non-owning cache over m_elements, see overlay_stack.hpp).
@@ -316,9 +310,7 @@ private:
     // Global MenuBar (resolved through its handle; auto-null after destroy).
     ElementHandle m_menuBarHandle;
 
-    // Elements that registered hover callbacks (generational handles; dead
-    // entries resolve to null and are pruned lazily by the dispatcher).
-    std::vector<ElementHandle> m_pointerHoverElements;
+    // Last resolved hovered cursor shape (m_hoveredCursorShape below).
     CursorShape m_hoveredCursorShape = CursorShape::Default;
 
     // Tooltip: single persistent panel, toggled with setVisible().

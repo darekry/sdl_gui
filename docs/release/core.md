@@ -353,7 +353,8 @@ void setKeyboardFocus(GUIElement* element);   // mechaniczne: przypisuje bezwaru
 bool requestFocus(GUIElement* element);       // polityka fokusu: tylko zarejestrowane, focusowalne, enabled i widoczne (efektywnie)
 GUIElement* getKeyboardFocus() const;
 void focusNextElement(bool forward);   // Tab (true) / Shift+Tab (false)
-void pushFocusScope();  void popFocusScope(bool restore = true);  // overlaye (menu/dialogi) zapisują i przywracają fokus
+void pushFocusScope(GUIElement* owner = nullptr);  void popFocusScope(bool restore = true);  // legacy: zapis/przywracanie fokusu overlaya
+bool popFocusScopeFor(GUIElement* owner, bool restore = true);                              // owner-tagged scope (menu/modal)
 
 void captureMouse(GUIElement* element);   // zdarzenia myszy trafiają do elementu aż do releaseMouse()
 void captureMouse(GUIElement* element, bool moveOutside, bool autoReleaseOnUp = true);
@@ -404,30 +405,25 @@ Uint8 pointerButtonToSDL(PointerButton button);
 void setOnPointerDown(PointerCallback cb);   void setOnPointerUp(PointerCallback cb);
 void setOnPointerMove(PointerCallback cb);   void setOnWheel(PointerCallback cb);
 void setOnHoverEnter(PointerCallback cb);    void setOnHoverLeave(PointerCallback cb);
-void setOnDragStart(PointerCallback cb);     void setOnDragMove(PointerCallback cb);
-void setOnDragEnd(PointerCallback cb);
-
-const PointerCallback& getOnPointerDown() const;   // analogiczne getOnPointerUp/Move/Wheel/
-const PointerCallback& getOnHoverEnter() const;    // HoverEnter/HoverLeave/DragStart/DragMove/DragEnd
-bool hasOnPointerDown() const;   // analogiczne hasOnPointerUp/Move/Wheel/HoverEnter/HoverLeave/Drag*
-bool hasAnyDragCallback() const;   // start || move || end
-bool hasPointerCallbacks() const;   // dowolny z powyższych
 ```
+
+Callbacki są przechowywane w jednym prywatnym kontenerze alokowanym dopiero
+po ustawieniu pierwszego callbacku; dispatchuje je `EventDispatcher`.
 
 - **Bąbelkowanie**: bez aktywnego przechwycenia myszy callbacki `onPointerDown`/
   `Up`/`Move`/`onWheel` idą od najgłębszego trafionego elementu do przodków;
-  biorą udział tylko elementy efektywnie widoczne i włączone (cały łańcuch
-  przodków), niezaznaczone do usunięcia i zawierające punkt. `true` konsumuje
+  biorą udział tylko elementy interaktywne (cały łańcuch przodków widoczny,
+  włączony i niezaznaczony do usunięcia) i zawierające punkt. `true` konsumuje
   zdarzenie i pomija dalsze bąbelkowanie oraz legacy `handleEvent()`.
 - **Hover**: `onHoverEnter`/`onHoverLeave` to notyfikacje (wynik ignorowany),
-  wywoływane przy zmianie stanu wskazania kursorem (wyjścia przed wejściami,
-  najgłębsze pierwsze); `PointerEvent` ma wtedy pozycję i modyfikatory.
-- **Drag**: LMB-down na elemencie z dowolnym callbackiem drag rozpoczyna gest
-  (`onDragStart`) i przechwytuje mysz (`moveOutside = true`,
-  `autoReleaseOnUp = true`). Ruchy wołają `onDragMove` także poza obszarem,
-  LMB-up kończy gest `onDragEnd`; utrata/przejęcie capture anuluje gest. Przy
-  aktywnym capture zdarzenia myszy trafiają bezpośrednio do właściciela, a
-  legacy wirtualne `onDragMove(x, y)` nadal jest wołane.
+  liczone z jednego hit-testu (`EventDispatcher` utrzymuje bieżący łańcuch
+  hoverowany; wyjścia przed wejściami, najgłębsze pierwsze). `PointerEvent` ma
+  wtedy pozycję i modyfikatory. Ukrycie/wyłączenie/usunięcie elementu wysyła
+  leave natychmiast; modal blokuje hover tła.
+- **Drag**: LMB-down + `captureMouse(true)` (`PointerCapture`) kieruje ruch
+  (także poza bounds właściciela) do wirtualnego `onDragMove(x, y)` i
+  `onMouseCaptureLost()` przy zwolnieniu/ukryciu/wyłączeniu/usunięciu. To
+  jedyny mechanizm dragu (bez równoległego systemu callbacków).
 - **Kształt kursora**: `setCursorShape(CursorShape)`/`getCursorShape()` na
   elemencie; wygrywa najgłębszy nie-`Default` kształt w łańcuchu hoverowanych,
   włączonych elementów. `GUIManager::getHoveredCursorShape()` zwraca ostatnio
@@ -499,7 +495,7 @@ bool isElementAlive(GUIElement* element) const;
 | `PointerButton` | `enum class PointerButton : uint8_t { None, Left, Middle, Right, Other }` | Przycisk w `PointerEvent`; konwersje `pointerButtonFromSDL`/`pointerButtonToSDL` |
 | `CursorShape` | `enum class CursorShape : uint8_t { Default, Pointer, Text, Move, ResizeHorizontal, ResizeVertical, Crosshair, Wait }` | Kształt kursora hoverowanego elementu |
 | `DialogButtonRole` | `enum class DialogButtonRole : uint8_t { None, Default, Cancel }` | Rola przycisku dla Enter/Esc w `ModalDialog` |
-| `ViewTransform` | Struktura `{float scale, offsetX, offsetY}` + `worldToScreen`/`screenToWorld`/`compose`/`inverted` | Transformacja świata/widoku (`screen = world * scale + offset`); wspólna dla `WorldView` i `Canvas2D` — patrz [resources.md](resources.md) i [widgets/Canvas2D.md](widgets/Canvas2D.md) |
+| `ViewTransform` | Struktura `{float scale, offsetX, offsetY}` + `effectiveScale`/`worldToScreen`/`screenToWorld` | Transformacja świata/widoku (`screen = world * scale + offset`); wspólna dla `WorldView` i `Canvas2D` — patrz [resources.md](resources.md) i [widgets/Canvas2D.md](widgets/Canvas2D.md) |
 
 ### Theme i ThemePresets
 
