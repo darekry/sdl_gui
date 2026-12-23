@@ -60,6 +60,7 @@ stuck tooltips, leaks, or crashes inside callbacks.
 4. **Coordinate systems**: children (`addChild`/`create(parent, ...)`) use coordinates relative to the parent; top-level elements are relative to the window.
 5. **`ElementRef` before `std::move`**: callbacks must not capture raw pointers to other widgets — create `ElementRef<T>` BEFORE transferring ownership, then check `if (ref)`.
 6. **`markDirty()` after direct `Style` mutation**: setters (`setBackgroundColor` etc.) do this automatically; direct mutation of `Style` fields does not.
+7. **Layout is automatic**: `setVisible`, `setSize`, anchors, docks, layout managers and child changes queue relayout via `invalidateLayout()`; `GUIManager::update()`/`render()` flush it. Do NOT call `relayout_now()` after every change — use it only when geometry must be ready immediately in the same callback (C API: `sdlgui_element_invalidate_layout`/`sdlgui_flush_layout`/`sdlgui_relayout_now`).
 
 ## Application-building workflow
 
@@ -80,23 +81,31 @@ stuck tooltips, leaks, or crashes inside callbacks.
 
 ## Documentation map (`dist/docs/`)
 
+Library scope: 28 widgets (index: `widgets/README.md`) and 7 composite dialog
+classes (`ModalDialog` base, `DialogBox`, `MessageBox`, `FileDialog`,
+`ColorDialog`, `FormDialog`, `ListDialog`/`ChoiceDialog`); the dev repo also
+ships 73 C++ examples (00–72) and 17 C examples (`examples/c/`).
+
 Read the relevant file BEFORE using an API — signatures are 1:1 with the header:
 
 | Need | Document |
 |------|----------|
 | Compilation, linking, first program | `getting_started.md` |
-| `GUIElement` (position, styles, anchor, focus, deletion) and `GUIManager` (create, ElementRef, captureMouse) | `core.md` |
-| Patterns: call order, ElementRef, styles, anchors, dialogs, GPU | `patterns.md` |
-| A widget — e.g. Button, Slider, ListView, Canvas | `widgets/<Name>.md` (index: `widgets/README.md`) |
-| DialogBox, MessageBox, FileDialog, ColorDialog, FormDialog (`ModalDialog` base) | `composites.md` (+ `widgets/ColorDialog.md`, `widgets/FormDialog.md`) |
+| `GUIElement` (position, styles, anchor, focus, deletion, modal roles) and `GUIManager` (create, ElementRef, captureMouse, active modal) | `core.md` |
+| Layouts: anchors, dock, stack, automatic relayout (`invalidateLayout`/`flushLayout`) | `layouts.md` |
+| Patterns: call order, ElementRef, styles, anchors, relayout, modal dialogs, Canvas2D, WorldView zoom, pointer callbacks/drag/cursor | `patterns.md` |
+| A widget — e.g. Button, Slider, ListView, Canvas, Canvas2D, WorldView, ListDialog | `widgets/<Name>.md` (index: `widgets/README.md`) |
+| DialogBox, MessageBox, FileDialog, ColorDialog, FormDialog, ListDialog/ChoiceDialog (`ModalDialog` base: modality, focus trap, roles, scrim) | `composites.md` (+ `widgets/ColorDialog.md`, `widgets/FormDialog.md`, `widgets/ListDialog.md`) |
 | GUIManager, FontManager, TextureManager, TimerManager, AnimationManager, ScreenManager, WindowManager | `managers.md` |
-| Style/Theme/ThemePresets, Anchor, SDLApp, GUIContext, layout parsers (JSON/XML), logging, Easing | `resources.md` |
-| C API (`sdlgui_*`) | `c_api.md` |
-| Memory cost (~4 KB/widget) and event performance benchmarks | `performance.md` |
+| Style/Theme/ThemePresets, Anchor, ViewTransform, SDLApp, GUIContext, layout parsers (JSON/XML), logging, Easing | `resources.md` |
+| C API (`sdlgui_*`, including pointer callbacks, relayout, modal roles/scrim, Canvas2D/WorldView) | `c_api.md` |
+| Memory cost (~2.1 KB/widget) and event performance benchmarks | `performance.md` |
 
-In addition, the dev repo has examples in `examples/` (00–69, 70 files, numbered simple →
-complex, e.g. `37_screen_manager.cpp`, `43_gamepad_controller.cpp`,
-`29_resize.cpp`) — use them as reference; in target code use only `sdl_gui.hpp`.
+In addition, the dev repo has examples in `examples/` (00–72, 73 C++ files, numbered
+simple → complex, e.g. `37_screen_manager.cpp`, `43_gamepad_controller.cpp`,
+`29_resize.cpp`, `71_list_dialog.cpp`, `72_world_zoom.cpp`) and 17 C examples in
+`examples/c/` (e.g. `17_game_features.c`) — use them as reference; in target code
+use only `sdl_gui.hpp` / `sdl_gui.h`.
 
 ## Compilation and linking
 
@@ -128,13 +137,17 @@ Running with a shared library outside system paths: `LD_LIBRARY_PATH=dist ./app`
 | `Style` change has no effect | Missing `markDirty()` after direct mutation |
 | Tab navigation does nothing | Missing `setCanGetKeyboardFocus(true)` on the element |
 | Anchors do not respond to resize | Missing `handleResize` on `SDL_EVENT_WINDOW_RESIZED` (startup viewport comes from the constructor) |
+| Layout stale after show/hide/resize | Layout is automatic — ensure `update()`/`render()` runs (`flushLayout()`); do not call `relayout_now()` in loops |
+| Background reacts under a dialog | Dialog must be top-level, open and visible (`isModal()`); use `setScrimEnabled(true)` for a backdrop |
+| Pointer motion lost outside widget | Use `setOnDragStart/Move/End` (auto-capture) or `captureMouse(true)` + `onDragMove` |
+| WorldView children do not zoom | `addWorldChild()` is 1:1 translated; use `createCanvasContent()` and draw in world coordinates |
 | ShaderPanel does not work | Requires GPU renderer: `SDLApp(title, w, h, false, GPU_VULKAN)` |
 
 ## Resources
 
 ### references/
 
-- `references/rts-game.md` — RTS game architecture: screens, game loop (fixed timestep), rendering the game world alongside the GUI, HUD, input (keyboard/mouse/gamepad), dialogs, performance.
-- `references/gui-app.md` — tool application architecture: layout (anchors), toolbars, forms, dialogs, file open/save, themes, multiple windows (`WindowManager`).
+- `references/rts-game.md` — RTS game architecture: screens, game loop (fixed timestep), rendering the game world alongside the GUI, WorldView zoom/gestures + Canvas2D world content, HUD, input (keyboard/mouse/gamepad/pointer callbacks), ListDialog/modal dialogs, performance.
+- `references/gui-app.md` — tool application architecture: layout (anchors, automatic relayout), toolbars, forms, Canvas2D, ListDialog/ChoiceDialog, modal roles/scrim, pointer callbacks/drag/cursor, file open/save, themes, multiple windows (`WindowManager`).
 
 Load the relevant file when working on a game or an application project.

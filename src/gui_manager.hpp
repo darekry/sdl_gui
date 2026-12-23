@@ -26,6 +26,7 @@ class Panel;
 class Label;
 class ContextMenu;
 class MenuBar;
+class ModalDialog;
 struct ContextMenuItem;
 
 template<typename T>
@@ -86,6 +87,12 @@ public:
      * @param height New window height
      */
     void handleResize(int width, int height);
+
+    // === Automatic relayout (Pillar 4) ===
+    /** Run layout passes for dirty top-levels (bounded, re-entrancy safe). */
+    void flushLayout();
+    /** Force an immediate layout pass over all top-levels. */
+    void relayoutNow();
     
     /**
      * @brief Set custom resize callback for additional handling
@@ -181,11 +188,20 @@ public:
     void setCursor(std::unique_ptr<Cursor> new_cursor);
     [[nodiscard]] Cursor* getCursor() const { return cursor.get(); }
 
+    // Cursor shape resolved from the deepest hovered enabled element chain on
+    // the last mouse movement. Queryable even while an overlay Cursor widget
+    // owns the physical cursor (the dispatcher does not fight it).
+    [[nodiscard]] CursorShape getHoveredCursorShape() const { return m_hoveredCursorShape; }
+    [[nodiscard]] CursorShape getCursorShapeAt(int x, int y) const;
+
     // Dynamic overlay flip (StringGrid::start/stopEditing) — the element is
     // already in m_elements, only the cached overlay view needs a rebuild.
     void notifyOverlayChanged() { m_overlayStack.markDirty(); }
     // Topmost visible overlay (dialog / editor / menu popup), or nullptr.
     GUIElement* getActiveOverlay() const;
+    // Topmost visible, non-deleting overlay with isModal() true. Menus,
+    // context menus and the StringGrid editor are overlays but not modal.
+    GUIElement* getActiveModal() const;
 
     // === Generational lifetime (point 5: SlotMap + ElementHandle) ===
     //
@@ -199,6 +215,10 @@ public:
     // Diagnostic: number of markForDeletion() calls not yet consumed by
     // cleanup(). 0 means the next cleanup() can skip the recursive pass.
     [[nodiscard]] size_t getPendingDeletionCount() const { return m_pendingDeletionCount; }
+
+    // True while ~GUIManager tears down its elements (suppresses hover/capture
+    // callbacks during teardown so user callbacks don't outlive app state).
+    [[nodiscard]] bool isDestroying() const { return m_isDestroying; }
 
     // O(1) handle API — the preferred way to hold elements across frames.
     [[nodiscard]] ElementHandle getHandle(const GUIElement* element) const;
@@ -215,7 +235,16 @@ private:
     // over-counted until the next real cleanup — cleanup() resets it to 0.
     friend class GUIElement;
     friend class EventDispatcher;
+    friend class ModalDialog;
     void notifyDeletionPending() { ++m_pendingDeletionCount; }
+    void registerPointerHoverElement(GUIElement* element);
+    void unregisterPointerHoverElement(GUIElement* element);
+
+    // Dirty top-level tracking uses generational handles: a destroyed or
+    // reused element address simply resolves to null on the next flush.
+    void notifyLayoutDirty(GUIElement* topLevel);
+    std::vector<ElementHandle> m_dirtyLayoutTopLevels;
+    int m_layoutFlushDepth = 0;
 
     // One slot per registered element. Generation bumps on unregister;
     // resolve() requires generation match + alive + ptr set.
@@ -255,6 +284,26 @@ private:
         GUIManager& m_manager;
     };
 
+    // Modal focus scopes: each active modal saves the previously focused
+    // handle and moves focus into its subtree. Scopes are popped/restored on
+    // close/hide/detach/destroy and pruned by cleanup. Handles keep stale
+    // entries harmless (no dangling pointers).
+    struct ModalScope {
+        ElementHandle modal;
+        ElementHandle savedFocus;
+    };
+    std::vector<ModalScope> m_modalScopes;
+    void notifyModalActivated(GUIElement* modal);
+    void notifyModalClosed(GUIElement* modal);
+    void notifyModalDestroyed(GUIElement* modal);
+    void removeModalScope(GUIElement* modal, bool restoreFocus);
+    void restoreModalFocus(ElementHandle saved);
+    void pruneModalScopes();
+    [[nodiscard]] bool hasModalScope(const GUIElement* modal) const;
+    [[nodiscard]] GUIElement* firstFocusableDescendant(GUIElement* root) const;
+    void collectFocusableDescendants(GUIElement* root, std::vector<GUIElement*>& out) const;
+    [[nodiscard]] static bool isInSubtree(const GUIElement* element, const GUIElement* root);
+
     // Overlay views (non-owning cache over m_elements, see overlay_stack.hpp).
     // Ownership and Z-order stay in m_elements; this only accelerates the
     // overlay-side paths (overlay render pass, getActiveOverlay, focus).
@@ -266,6 +315,11 @@ private:
     ContextMenu* m_contextMenuCache = nullptr;
     // Global MenuBar (resolved through its handle; auto-null after destroy).
     ElementHandle m_menuBarHandle;
+
+    // Elements that registered hover callbacks (generational handles; dead
+    // entries resolve to null and are pruned lazily by the dispatcher).
+    std::vector<ElementHandle> m_pointerHoverElements;
+    CursorShape m_hoveredCursorShape = CursorShape::Default;
 
     // Tooltip: single persistent panel, toggled with setVisible().
     // (Old code ping-ponged ownership between two unique_ptrs via move().)
@@ -302,6 +356,7 @@ private:
     int m_windowWidth = 0;
     int m_windowHeight = 0;
     ResizeCallback m_resizeCallback;
+    bool m_isDestroying = false;
 };
 
 template<typename T>

@@ -58,24 +58,28 @@ TEST_CASE("ModalDialog - DialogBox Esc cancels with callback(-1)", "[modal][dial
     }
 }
 
-TEST_CASE("ModalDialog - DialogBox Enter is a no-op (buttons keep semantics)", "[modal][dialog]") {
+TEST_CASE("ModalDialog - DialogBox Enter activates the Default button once", "[modal][dialog]") {
     TestHelper helper;
     GUIManager& manager = helper.getManager();
 
-    bool cbFired = false;
+    int cbCount = 0;
     auto dialog = DialogBox::createAlert(manager, "Hi!", "OK",
-        [&cbFired](int) { cbFired = true; });
+        [&cbCount](int) { ++cbCount; });
     DialogBox* raw = dialog.get();
     manager.addElement(std::move(dialog));
+
+    // Alert's single OK button is the Default-role descendant.
+    const auto& children = raw->getChildren();
+    REQUIRE(children.size() == 2);
+    REQUIRE(children[1]->getDialogButtonRole() == DialogButtonRole::Default);
 
     manager.setKeyboardFocus(raw);
     bool consumed = manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_RETURN));
 
-    // Consumed by the modal (no leak to elements behind), but no action.
     REQUIRE(consumed);
-    REQUIRE(!cbFired);
-    REQUIRE(raw->isOpen());
-    REQUIRE(!raw->isMarkedForDeletion());
+    REQUIRE(cbCount == 1);
+    REQUIRE_FALSE(raw->isOpen());
+    REQUIRE(raw->isMarkedForDeletion());
 }
 
 TEST_CASE("ModalDialog - FileDialog Esc closes without callback", "[modal][filedialog]") {
@@ -224,7 +228,9 @@ TEST_CASE("ModalDialog - overlay pass actually paints the dialog", "[modal][dial
     REQUIRE(raw->getY() == 225);
     auto px = readPixel(210, 235);
     REQUIRE(px[3] > 200);  // opaque, not the transparent backbuffer
-    REQUIRE(px[0] == 240);
-    REQUIRE(px[1] == 240);
-    REQUIRE(px[2] == 240);
+    // DialogBox now takes its face from ComponentType::DialogBox in the
+    // theme (Windows95 preset: face 192,192,192; same contract as test_theme).
+    REQUIRE(px[0] == 192);
+    REQUIRE(px[1] == 192);
+    REQUIRE(px[2] == 192);
 }

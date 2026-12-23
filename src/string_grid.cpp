@@ -19,12 +19,17 @@ StringGrid::StringGrid(GUIManager& manager, int x, int y, int width, int height,
 // Data management
 void StringGrid::setRowCount(size_t rows) {
     m_data.resize(rows);
+    m_rowMetadata.resize(rows);
+    m_cellMetadata.resize(rows);
     m_cellTextures.resize(rows);
     for (size_t r = 0; r < m_data.size(); ++r) {
         m_data[r].resize(m_columnWidths.size());
+        m_cellMetadata[r].resize(m_columnWidths.size());
         m_cellTextures[r].resize(m_columnWidths.size());
     }
     m_rowHeaderTextures.resize(rows);
+    clampSelectionToBounds();
+    updateSelectionMetadata();
     updateSliderRanges();
 }
 
@@ -40,9 +45,14 @@ void StringGrid::setColumnCount(size_t cols) {
     for (auto& row : m_data) {
         row.resize(cols);
     }
+    for (auto& row : m_cellMetadata) {
+        row.resize(cols);
+    }
     for (auto& row : m_cellTextures) {
         row.resize(cols);
     }
+    clampSelectionToBounds();
+    updateSelectionMetadata();
     updateSliderRanges();
 }
 
@@ -57,9 +67,7 @@ size_t StringGrid::getColumnCount() const {
 void StringGrid::setCellText(size_t row, size_t col, std::string_view text) {
     if (row < m_data.size() && col < m_data[row].size()) {
         m_data[row][col] = text;
-        if (row < m_cellTextures.size() && col < m_cellTextures[row].size()) {
-            m_cellTextures[row][col].reset();
-        }
+        resetCellTextTexture(row, col);
         markDirty();
     }
 }
@@ -73,8 +81,397 @@ std::string_view StringGrid::getCellText(size_t row, size_t col) const {
 
 void StringGrid::clear() {
     m_data.clear();
+    m_rowMetadata.clear();
+    m_cellMetadata.clear();
     clearSelection();
     resetTextTextures();
+    updateSliderRanges();
+    markDirty();
+}
+
+// Batch row/cell APIs and metadata
+void StringGrid::resetCellTextTexture(size_t row, size_t col) {
+    if (row < m_cellTextures.size() && col < m_cellTextures[row].size()) {
+        m_cellTextures[row][col].reset();
+    }
+}
+
+void StringGrid::resetRowCellTextures(size_t row) {
+    if (row < m_cellTextures.size()) {
+        for (auto& lease : m_cellTextures[row]) {
+            lease.reset();
+        }
+    }
+}
+
+std::string_view StringGrid::rowIdAt(size_t row) const {
+    if (row < m_rowMetadata.size()) {
+        return m_rowMetadata[row].id;
+    }
+    return {};
+}
+
+CellMetadata* StringGrid::cellMetadataAt(size_t row, size_t col) {
+    if (row < m_cellMetadata.size() && col < m_cellMetadata[row].size()) {
+        return &m_cellMetadata[row][col];
+    }
+    return nullptr;
+}
+
+const CellMetadata* StringGrid::cellMetadataAt(size_t row, size_t col) const {
+    if (row < m_cellMetadata.size() && col < m_cellMetadata[row].size()) {
+        return &m_cellMetadata[row][col];
+    }
+    return nullptr;
+}
+
+bool StringGrid::isCellEnabled(size_t row, size_t col) const {
+    return row < m_data.size() && col < m_data[row].size() && isRowEnabled(row);
+}
+
+void StringGrid::setRows(std::vector<GridRow> rows) {
+    size_t cols = m_columnWidths.size();
+    for (const auto& row : rows) {
+        cols = std::max(cols, row.cells.size());
+    }
+    setColumnCount(cols);
+    resetTextTextures();
+    m_data.clear();
+    m_rowMetadata.clear();
+    m_cellMetadata.clear();
+    m_cellTextures.clear();
+    m_rowHeaderTextures.clear();
+    m_data.resize(rows.size());
+    m_rowMetadata.resize(rows.size());
+    m_cellMetadata.resize(rows.size());
+    m_cellTextures.resize(rows.size());
+    for (size_t r = 0; r < rows.size(); ++r) {
+        m_data[r].assign(cols, {});
+        const size_t copyCount = std::min(cols, rows[r].cells.size());
+        for (size_t c = 0; c < copyCount; ++c) {
+            m_data[r][c] = rows[r].cells[c];
+        }
+        m_rowMetadata[r] = rows[r].metadata;
+        m_cellMetadata[r].resize(cols);
+        m_cellTextures[r].resize(cols);
+    }
+    m_rowHeaderTextures.resize(rows.size());
+    clearSelection();
+    updateSliderRanges();
+    markDirty();
+}
+
+void StringGrid::setRow(size_t row, const std::vector<std::string>& cells, const RowMetadata& metadata) {
+    if (row >= m_data.size()) {
+        return;
+    }
+    if (cells.size() > m_columnWidths.size()) {
+        setColumnCount(cells.size());
+    }
+    const size_t cols = m_data[row].size();
+    m_data[row].assign(cols, {});
+    const size_t copyCount = std::min(cols, cells.size());
+    for (size_t c = 0; c < copyCount; ++c) {
+        m_data[row][c] = cells[c];
+    }
+    resetRowCellTextures(row);
+    setRowMetadata(row, metadata);
+    updateSelectionMetadata();
+    markDirty();
+}
+
+void StringGrid::insertRow(size_t row, const std::vector<std::string>& cells, const RowMetadata& metadata) {
+    const size_t count = m_data.size();
+    row = std::min(row, count);
+    if (cells.size() > m_columnWidths.size()) {
+        setColumnCount(cells.size());
+    }
+    const size_t cols = m_columnWidths.size();
+    std::vector<std::string> newCells(cols);
+    const size_t copyCount = std::min(cols, cells.size());
+    for (size_t c = 0; c < copyCount; ++c) {
+        newCells[c] = cells[c];
+    }
+    m_data.insert(m_data.begin() + static_cast<std::ptrdiff_t>(row), std::move(newCells));
+    m_rowMetadata.insert(m_rowMetadata.begin() + static_cast<std::ptrdiff_t>(row), metadata);
+    m_cellMetadata.insert(m_cellMetadata.begin() + static_cast<std::ptrdiff_t>(row),
+                          std::vector<CellMetadata>(cols));
+    if (m_cellTextures.size() == count) {
+        m_cellTextures.insert(m_cellTextures.begin() + static_cast<std::ptrdiff_t>(row),
+                              std::vector<TextureManager::TextLease>(cols));
+    } else {
+        m_cellTextures.clear();
+    }
+    m_rowHeaderTextures.resize(m_data.size());
+    updateSelectionMetadata();
+    updateSliderRanges();
+    markDirty();
+}
+
+void StringGrid::removeRow(size_t row) {
+    if (row >= m_data.size()) {
+        return;
+    }
+    const size_t oldCount = m_data.size();
+    auto selected = m_selectedCell;
+    auto selStart = m_selectionStart;
+    auto selEnd = m_selectionEnd;
+
+    m_data.erase(m_data.begin() + static_cast<std::ptrdiff_t>(row));
+    m_rowMetadata.erase(m_rowMetadata.begin() + static_cast<std::ptrdiff_t>(row));
+    m_cellMetadata.erase(m_cellMetadata.begin() + static_cast<std::ptrdiff_t>(row));
+    if (m_cellTextures.size() == oldCount) {
+        m_cellTextures.erase(m_cellTextures.begin() + static_cast<std::ptrdiff_t>(row));
+    } else {
+        m_cellTextures.clear();
+    }
+    m_rowHeaderTextures.resize(m_data.size());
+
+    bool selectionChanged = false;
+    if (selected && selected->row == row) {
+        clearSelection();
+        selectionChanged = true;
+    } else if (selected && selected->row > row) {
+        m_selectedCell = CellCoord{selected->row - 1, selected->col};
+        selectionChanged = true;
+    }
+    if (selStart && selStart->row > row) {
+        selStart->row -= 1;
+        selectionChanged = true;
+    }
+    if (selEnd && selEnd->row > row) {
+        selEnd->row -= 1;
+        selectionChanged = true;
+    }
+    if (selectionChanged && m_selectedCell) {
+        m_selectionStart = selStart;
+        m_selectionEnd = selEnd;
+        updateSelectionMetadata();
+        if (m_onSelectionChange) {
+            m_onSelectionChange(this, {m_selectionStart.value_or(*m_selectedCell),
+                                       m_selectionEnd.value_or(*m_selectedCell)});
+        }
+        if (m_onSelectionChangeWithId) {
+            m_onSelectionChangeWithId(this, {m_selectionStart.value_or(*m_selectedCell),
+                                             m_selectionEnd.value_or(*m_selectedCell)},
+                                      std::string(rowIdAt(m_selectedCell->row)));
+        }
+        onSelectionDidChange(SelectionRange{m_selectionStart.value_or(*m_selectedCell),
+                                            m_selectionEnd.value_or(*m_selectedCell)},
+                             std::string(rowIdAt(m_selectedCell->row)));
+    }
+    updateSelectionMetadata();
+    updateSliderRanges();
+    markDirty();
+}
+
+void StringGrid::setRowMetadata(size_t row, const RowMetadata& metadata) {
+    if (row >= m_rowMetadata.size()) {
+        return;
+    }
+    RowMetadata updated = metadata;
+    if (updated.id.empty()) {
+        updated.id = m_rowMetadata[row].id;
+    }
+    const bool enabledChanged = updated.enabled != m_rowMetadata[row].enabled;
+    m_rowMetadata[row] = updated;
+    resetRowCellTextures(row);
+    if (enabledChanged && !updated.enabled) {
+        const bool rowSelected = (m_selectedCell && m_selectedCell->row == row) ||
+                                 (m_selectionStart && m_selectionEnd &&
+                                  row >= std::min(m_selectionStart->row, m_selectionEnd->row) &&
+                                  row <= std::max(m_selectionStart->row, m_selectionEnd->row));
+        if (rowSelected) {
+            clearSelection();
+        }
+    }
+    updateSelectionMetadata();
+    markDirty();
+}
+
+RowMetadata StringGrid::getRowMetadata(size_t row) const {
+    if (row < m_rowMetadata.size()) {
+        return m_rowMetadata[row];
+    }
+    return {};
+}
+
+void StringGrid::setRowId(size_t row, std::string id) {
+    if (row < m_rowMetadata.size()) {
+        m_rowMetadata[row].id = std::move(id);
+    }
+}
+
+std::string_view StringGrid::getRowId(size_t row) const {
+    return rowIdAt(row);
+}
+
+void StringGrid::setRowEnabled(size_t row, bool enabled) {
+    if (row >= m_rowMetadata.size() || m_rowMetadata[row].enabled == enabled) {
+        return;
+    }
+    m_rowMetadata[row].enabled = enabled;
+    resetRowCellTextures(row);
+    if (!enabled) {
+        const bool rowSelected = (m_selectedCell && m_selectedCell->row == row) ||
+                                 (m_selectionStart && m_selectionEnd &&
+                                  row >= std::min(m_selectionStart->row, m_selectionEnd->row) &&
+                                  row <= std::max(m_selectionStart->row, m_selectionEnd->row));
+        if (rowSelected) {
+            clearSelection();
+        }
+    }
+    updateSelectionMetadata();
+    markDirty();
+}
+
+bool StringGrid::isRowEnabled(size_t row) const {
+    return row < m_rowMetadata.size() && m_rowMetadata[row].enabled;
+}
+
+void StringGrid::clampSelectionToBounds() {
+    const size_t rows = m_data.size();
+    const size_t cols = m_columnWidths.size();
+    if (rows == 0 || cols == 0) {
+        m_selectedCell.reset();
+        m_selectionStart.reset();
+        m_selectionEnd.reset();
+        m_isSelecting = false;
+        return;
+    }
+    auto clampCoord = [rows, cols](CellCoord coord) {
+        coord.row = std::min(coord.row, rows - 1);
+        coord.col = std::min(coord.col, cols - 1);
+        return coord;
+    };
+    if (m_selectedCell) {
+        m_selectedCell = clampCoord(*m_selectedCell);
+    }
+    if (m_selectionStart) {
+        m_selectionStart = clampCoord(*m_selectionStart);
+    }
+    if (m_selectionEnd) {
+        m_selectionEnd = clampCoord(*m_selectionEnd);
+    }
+}
+
+void StringGrid::updateSelectionMetadata() {
+    const std::optional<SelectionRange> range = getSelectionRange();
+    const std::optional<size_t> currentRow = m_selectedCell
+        ? std::optional<size_t>(m_selectedCell->row)
+        : std::nullopt;
+    std::optional<size_t> rangeStart;
+    std::optional<size_t> rangeEnd;
+    if (range) {
+        const auto normalized = range->normalized();
+        rangeStart = normalized.start.row;
+        rangeEnd = normalized.end.row;
+    }
+    for (size_t r = 0; r < m_rowMetadata.size(); ++r) {
+        const bool selected = rangeStart && rangeEnd && r >= *rangeStart && r <= *rangeEnd;
+        m_rowMetadata[r].selected = selected;
+        m_rowMetadata[r].current = currentRow && *currentRow == r;
+    }
+}
+
+void StringGrid::setRowSelected(size_t row, bool selected) {
+    if (row >= m_rowMetadata.size()) {
+        return;
+    }
+    if (selected) {
+        if (isRowEnabled(row)) {
+            if (m_columnWidths.empty()) {
+                m_rowMetadata[row].selected = true;
+                m_rowMetadata[row].current = true;
+                markDirty();
+            } else {
+                setSelectedCell(row, 0);
+            }
+        }
+        return;
+    }
+    m_rowMetadata[row].selected = false;
+    m_rowMetadata[row].current = false;
+    if (m_selectedCell && m_selectedCell->row == row) {
+        clearSelection();
+    }
+    markDirty();
+}
+
+bool StringGrid::isRowSelected(size_t row) const {
+    return row < m_rowMetadata.size() && m_rowMetadata[row].selected;
+}
+
+void StringGrid::setCurrentRow(size_t row) {
+    setRowSelected(row, true);
+}
+
+bool StringGrid::isRowCurrent(size_t row) const {
+    return row < m_rowMetadata.size() && m_rowMetadata[row].current;
+}
+
+void StringGrid::setRowBackgroundColor(size_t row, std::optional<SDL_Color> color) {
+    if (row < m_rowMetadata.size()) {
+        m_rowMetadata[row].backgroundColor = color;
+        markDirty();
+    }
+}
+
+void StringGrid::setRowTextColor(size_t row, std::optional<SDL_Color> color) {
+    if (row < m_rowMetadata.size()) {
+        m_rowMetadata[row].textColor = color;
+        resetRowCellTextures(row);
+        markDirty();
+    }
+}
+
+void StringGrid::setRowIcon(size_t row, std::optional<std::string> icon) {
+    if (row < m_rowMetadata.size()) {
+        m_rowMetadata[row].icon = std::move(icon);
+        markDirty();
+    }
+}
+
+void StringGrid::setCellMetadata(size_t row, size_t col, const CellMetadata& metadata) {
+    if (row >= m_data.size() || col >= m_data[row].size()) {
+        return;
+    }
+    if (row >= m_cellMetadata.size() || col >= m_cellMetadata[row].size()) {
+        m_cellMetadata.resize(m_data.size());
+        m_cellMetadata[row].resize(m_columnWidths.size());
+    }
+    m_cellMetadata[row][col] = metadata;
+    resetCellTextTexture(row, col);
+    markDirty();
+}
+
+CellMetadata StringGrid::getCellMetadata(size_t row, size_t col) const {
+    if (const auto* meta = cellMetadataAt(row, col)) {
+        return *meta;
+    }
+    return {};
+}
+
+void StringGrid::setCellBackgroundColor(size_t row, size_t col, std::optional<SDL_Color> color) {
+    if (auto* meta = cellMetadataAt(row, col)) {
+        meta->backgroundColor = color;
+        markDirty();
+    }
+}
+
+void StringGrid::setCellTextColor(size_t row, size_t col, std::optional<SDL_Color> color) {
+    if (auto* meta = cellMetadataAt(row, col)) {
+        meta->textColor = color;
+        resetCellTextTexture(row, col);
+        markDirty();
+    }
+}
+
+void StringGrid::setCellIcon(size_t row, size_t col, std::optional<std::string> icon) {
+    if (auto* meta = cellMetadataAt(row, col)) {
+        meta->icon = std::move(icon);
+        markDirty();
+    }
 }
 
 void StringGrid::resetTextTextures() {
@@ -132,9 +529,14 @@ void StringGrid::sortByColumn(size_t col, SortDirection dir) {
     // Check if a custom comparator exists for this column
     bool hasCustom = m_customComparators.find(col) != m_customComparators.end();
     
-    // Sort the data
-    std::sort(m_data.begin(), m_data.end(),
-        [col, dir, hasCustom, this](const auto& rowA, const auto& rowB) {
+    // Sort indices so row metadata (ids/colors/enabled) and cell metadata move
+    // together with the cell text.
+    std::vector<size_t> order(m_data.size());
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::stable_sort(order.begin(), order.end(),
+        [col, dir, hasCustom, this](size_t indexA, size_t indexB) {
+            const auto& rowA = m_data[indexA];
+            const auto& rowB = m_data[indexB];
             // Handle rows with different sizes - maintain consistent ordering
             // Rows with fewer columns come first (or last depending on direction)
             const size_t sizeA = rowA.size();
@@ -184,6 +586,36 @@ void StringGrid::sortByColumn(size_t col, SortDirection dir) {
                 }
             }
         });
+
+    std::vector<std::vector<std::string>> sortedData;
+    std::vector<RowMetadata> sortedRows;
+    std::vector<std::vector<CellMetadata>> sortedCells;
+    sortedData.reserve(order.size());
+    sortedRows.reserve(order.size());
+    sortedCells.reserve(order.size());
+    for (size_t index : order) {
+        sortedData.push_back(std::move(m_data[index]));
+        if (index < m_rowMetadata.size()) {
+            sortedRows.push_back(std::move(m_rowMetadata[index]));
+        } else {
+            sortedRows.emplace_back();
+        }
+        if (index < m_cellMetadata.size()) {
+            sortedCells.push_back(std::move(m_cellMetadata[index]));
+        } else {
+            sortedCells.emplace_back();
+        }
+    }
+    m_data = std::move(sortedData);
+    m_rowMetadata = std::move(sortedRows);
+    m_cellMetadata = std::move(sortedCells);
+    m_cellTextures.clear();
+    m_cellTextures.resize(m_data.size());
+    for (auto& row : m_cellTextures) {
+        row.resize(m_columnWidths.size());
+    }
+    updateSelectionMetadata();
+    markDirty();
 }
 
 // Custom comparator management
@@ -244,26 +676,41 @@ void StringGrid::setShowColumnHeaders(bool show) {
 
 // Selection
 void StringGrid::setSelectedCell(size_t row, size_t col) {
-    if (row < m_data.size() && col < m_columnWidths.size()) {
+    if (row < m_data.size() && col < m_columnWidths.size() && isRowEnabled(row)) {
         m_selectedCell = {row, col};
         m_selectionStart = {row, col};
         m_selectionEnd = {row, col};
+        updateSelectionMetadata();
         ensureCellVisible(row, col);
+        const SelectionRange range{m_selectedCell.value(), m_selectedCell.value()};
         if (m_onSelectionChange) {
-            m_onSelectionChange(this, {m_selectedCell.value(), m_selectedCell.value()});
+            m_onSelectionChange(this, range);
         }
+        if (m_onSelectionChangeWithId) {
+            m_onSelectionChangeWithId(this, range, std::string(rowIdAt(row)));
+        }
+        onSelectionDidChange(range, std::string(rowIdAt(row)));
+        markDirty();
     }
 }
 
 void StringGrid::setSelectionRange(size_t startRow, size_t startCol, size_t endRow, size_t endCol) {
     if (startRow < m_data.size() && startCol < m_columnWidths.size() &&
-        endRow < m_data.size() && endCol < m_columnWidths.size()) {
+        endRow < m_data.size() && endCol < m_columnWidths.size() &&
+        isRowEnabled(startRow) && isRowEnabled(endRow)) {
         m_selectionStart = {startRow, startCol};
         m_selectionEnd = {endRow, endCol};
         m_selectedCell = {startRow, startCol};
+        updateSelectionMetadata();
+        const SelectionRange range{m_selectionStart.value(), m_selectionEnd.value()};
         if (m_onSelectionChange) {
-            m_onSelectionChange(this, {m_selectionStart.value(), m_selectionEnd.value()});
+            m_onSelectionChange(this, range);
         }
+        if (m_onSelectionChangeWithId) {
+            m_onSelectionChangeWithId(this, range, std::string(rowIdAt(startRow)));
+        }
+        onSelectionDidChange(range, std::string(rowIdAt(startRow)));
+        markDirty();
     }
 }
 
@@ -272,6 +719,12 @@ void StringGrid::clearSelection() {
     m_selectionStart = std::nullopt;
     m_selectionEnd = std::nullopt;
     m_isSelecting = false;
+    updateSelectionMetadata();
+    onSelectionDidChange(std::nullopt, {});
+    markDirty();
+}
+
+void StringGrid::onSelectionDidChange(const std::optional<SelectionRange>&, const std::string&) {
 }
 
 std::optional<CellCoord> StringGrid::getSelectedCell() const {
@@ -332,6 +785,10 @@ void StringGrid::stopEditing() {
                 }
                 if (m_onCellEdit) {
                     m_onCellEdit(this, m_editingCell, newText);
+                }
+                if (m_onCellEditWithId) {
+                    m_onCellEditWithId(this, m_editingCell, newText,
+                                       std::string(rowIdAt(m_editingCell.row)));
                 }
             }
         }
@@ -418,6 +875,44 @@ void StringGrid::setOnSelectionChange(SelectionCallback callback) {
     m_onSelectionChange = std::move(callback);
 }
 
+void StringGrid::setOnCellClickWithId(CellIdCallback callback) {
+    m_onCellClickWithId = std::move(callback);
+}
+
+void StringGrid::setOnCellDoubleClickWithId(CellIdCallback callback) {
+    m_onCellDoubleClickWithId = std::move(callback);
+}
+
+void StringGrid::setOnCellEditWithId(EditIdCallback callback) {
+    m_onCellEditWithId = std::move(callback);
+}
+
+void StringGrid::setOnSelectionChangeWithId(SelectionIdCallback callback) {
+    m_onSelectionChangeWithId = std::move(callback);
+}
+
+void StringGrid::setOnCellActivate(CellCallback callback) {
+    m_onCellActivate = std::move(callback);
+}
+
+void StringGrid::setOnCellActivateWithId(CellIdCallback callback) {
+    m_onCellActivateWithId = std::move(callback);
+}
+
+void StringGrid::setCellDrawHook(CellDrawHook hook) {
+    m_cellDrawHook = std::move(hook);
+    markDirty();
+}
+
+void StringGrid::clearCellDrawHook() {
+    m_cellDrawHook = nullptr;
+    markDirty();
+}
+
+bool StringGrid::hasCellDrawHook() const {
+    return static_cast<bool>(m_cellDrawHook);
+}
+
 // GUIElement overrides
 ComponentType StringGrid::getComponentTypeId() const {
     return ComponentType::StringGrid;
@@ -460,9 +955,16 @@ bool StringGrid::handleMouseButtonDown(const SDL_Event& e) {
     if (!cell.isValid()) {
         return false;
     }
+
+    if (!isRowEnabled(cell.row)) {
+        return true;
+    }
     
     if (m_onCellClick) {
         m_onCellClick(this, cell);
+    }
+    if (m_onCellClickWithId) {
+        m_onCellClickWithId(this, cell, std::string(rowIdAt(cell.row)));
     }
     
     // Check for double click
@@ -476,6 +978,9 @@ bool StringGrid::handleMouseButtonDown(const SDL_Event& e) {
         }
         if (m_onCellDoubleClick) {
             m_onCellDoubleClick(this, cell);
+        }
+        if (m_onCellDoubleClickWithId) {
+            m_onCellDoubleClickWithId(this, cell, std::string(rowIdAt(cell.row)));
         }
     } else {
         setSelectedCell(cell.row, cell.col);
@@ -513,10 +1018,117 @@ bool StringGrid::handleMouseWheel(const SDL_Event& e) {
     return true;
 }
 
+std::optional<size_t> StringGrid::findNextEnabledRow(size_t from, int direction) const {
+    if (direction > 0) {
+        for (size_t r = from + 1; r < m_data.size(); ++r) {
+            if (isRowEnabled(r)) {
+                return r;
+            }
+        }
+    } else if (direction < 0) {
+        for (size_t r = from; r > 0; --r) {
+            if (isRowEnabled(r - 1)) {
+                return r - 1;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<size_t> StringGrid::findFirstEnabledRow() const {
+    for (size_t r = 0; r < m_data.size(); ++r) {
+        if (isRowEnabled(r)) {
+            return r;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<size_t> StringGrid::findLastEnabledRow() const {
+    for (size_t r = m_data.size(); r > 0; --r) {
+        if (isRowEnabled(r - 1)) {
+            return r - 1;
+        }
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+std::string lowercaseAscii(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (char ch : text) {
+        if (ch >= 'A' && ch <= 'Z') {
+            out.push_back(static_cast<char>(ch - 'A' + 'a'));
+        } else {
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+std::optional<size_t> StringGrid::findTypeaheadMatch(const std::string& query, size_t startRow) const {
+    if (query.empty() || m_data.empty()) {
+        return std::nullopt;
+    }
+    const std::string needle = lowercaseAscii(query);
+    const size_t count = m_data.size();
+    for (size_t offset = 0; offset < count; ++offset) {
+        const size_t row = (startRow + offset) % count;
+        if (!isRowEnabled(row)) {
+            continue;
+        }
+        for (const auto& cell : m_data[row]) {
+            if (cell.empty()) {
+                continue;
+            }
+            const std::string haystack = lowercaseAscii(cell);
+            if (haystack.starts_with(needle)) {
+                return row;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 bool StringGrid::handleKeyboard(const SDL_Event& e) {
     // Handle Ctrl+C - copy selection to clipboard
-    if (e.key.key == SDLK_C && (SDL_GetModState() & SDL_KMOD_CTRL)) {
+    if (e.key.key == SDLK_C && ((SDL_GetModState() & SDL_KMOD_CTRL) || (e.key.mod & SDL_KMOD_CTRL))) {
         copySelectionToClipboard();
+        return true;
+    }
+
+    if ((e.key.key >= 32 && e.key.key <= 126) &&
+        (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) == 0) {
+        if (m_data.empty()) {
+            return false;
+        }
+        const Uint64 now = SDL_GetTicks();
+        if (now - m_typeaheadLastTick > 500) {
+            m_typeaheadBuffer.clear();
+        }
+        m_typeaheadLastTick = now;
+        char ch = static_cast<char>(e.key.key);
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        m_typeaheadBuffer.push_back(ch);
+
+        size_t startRow = 0;
+        if (m_selectedCell) {
+            startRow = (m_selectedCell->row + 1) % m_data.size();
+        }
+        if (auto match = findTypeaheadMatch(m_typeaheadBuffer, startRow)) {
+            const size_t col = m_selectedCell && m_selectedCell->col < m_columnWidths.size()
+                ? m_selectedCell->col : 0;
+            if (!m_columnWidths.empty()) {
+                setSelectedCell(*match, col);
+            }
+            return true;
+        }
         return true;
     }
     
@@ -531,14 +1143,18 @@ bool StringGrid::handleKeyboard(const SDL_Event& e) {
     switch (e.key.key) {
         case SDLK_UP:
             if (newRow > 0) {
-                --newRow;
-                handled = true;
+                if (auto target = findNextEnabledRow(newRow, -1)) {
+                    newRow = *target;
+                    handled = true;
+                }
             }
             break;
         case SDLK_DOWN:
             if (newRow < m_data.size() - 1) {
-                ++newRow;
-                handled = true;
+                if (auto target = findNextEnabledRow(newRow, 1)) {
+                    newRow = *target;
+                    handled = true;
+                }
             }
             break;
         case SDLK_LEFT:
@@ -553,9 +1169,44 @@ bool StringGrid::handleKeyboard(const SDL_Event& e) {
                 handled = true;
             }
             break;
+        case SDLK_HOME:
+            if (auto target = findFirstEnabledRow()) {
+                newRow = *target;
+                handled = true;
+            }
+            break;
+        case SDLK_END:
+            if (auto target = findLastEnabledRow()) {
+                newRow = *target;
+                handled = true;
+            }
+            break;
+        case SDLK_PAGEUP:
+        case SDLK_PAGEDOWN: {
+            const int pageRows = std::max(1, getVisibleCellAreaHeight() / std::max(1, m_rowHeight));
+            const int direction = (e.key.key == SDLK_PAGEUP) ? -1 : 1;
+            for (int step = 0; step < pageRows; ++step) {
+                auto target = findNextEnabledRow(newRow, direction);
+                if (!target) {
+                    break;
+                }
+                newRow = *target;
+                handled = true;
+            }
+            break;
+        }
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
-            if (m_editable && !m_isEditing) {
+            if (m_onCellActivate || m_onCellActivateWithId) {
+                if (m_onCellActivate) {
+                    m_onCellActivate(this, *m_selectedCell);
+                }
+                if (m_onCellActivateWithId) {
+                    m_onCellActivateWithId(this, *m_selectedCell,
+                                           std::string(rowIdAt(m_selectedCell->row)));
+                }
+                handled = true;
+            } else if (m_editable && !m_isEditing) {
                 startEditing(m_selectedCell->row, m_selectedCell->col);
                 handled = true;
             }
@@ -707,6 +1358,16 @@ bool StringGrid::handleSelf(const SDL_Event& e) {
             }
             break;
         case SDL_EVENT_KEY_DOWN:
+            if (m_isEditing) {
+                // The cell editor owns keyboard input while editing. TextInput
+                // leaves printable KEY_DOWN unconsumed (text arrives through
+                // TEXT_INPUT), so consume keys here instead of letting grid
+                // navigation/typeahead change the selection under the editor.
+                if (e.key.key == SDLK_ESCAPE) {
+                    stopEditing();
+                }
+                return true;
+            }
             if (handleKeyboard(e)) {
                 return true;
             }
@@ -728,11 +1389,18 @@ bool StringGrid::onDragMove(int x, int y) {
     int localY = y - absPos.y;
 
     CellCoord cell = getCellAtPosition(localX, localY);
-    if (cell.isValid() && m_selectedCell) {
+    if (cell.isValid() && m_selectedCell && isRowEnabled(cell.row)) {
         m_selectionEnd = cell;
+        updateSelectionMetadata();
+        const SelectionRange range{m_selectionStart.value_or(*m_selectedCell), m_selectionEnd.value()};
+        const std::string rowId = std::string(rowIdAt(m_selectionStart.value_or(*m_selectedCell).row));
         if (m_onSelectionChange) {
-            m_onSelectionChange(this, {m_selectionStart.value(), m_selectionEnd.value()});
+            m_onSelectionChange(this, range);
         }
+        if (m_onSelectionChangeWithId) {
+            m_onSelectionChangeWithId(this, range, rowId);
+        }
+        onSelectionDidChange(range, rowId);
     }
     return true;
 }
@@ -744,7 +1412,7 @@ bool StringGrid::hasContextMenu() const {
 bool StringGrid::requestContextMenu(int x, int y) {
     auto absPos = getAbsolutePosition();
     CellCoord cell = getCellAtPosition(x - absPos.x, y - absPos.y);
-    if (cell.isValid()) {
+    if (cell.isValid() && isRowEnabled(cell.row)) {
         setSelectedCell(cell.row, cell.col);
     }
     if (!m_selectedCell) {
@@ -1068,39 +1736,121 @@ SDL_Rect StringGrid::getCellRect(size_t row, size_t col) const {
     return {getColumnX(col), getRowY(row), m_columnWidths[col], m_rowHeight};
 }
 
+namespace {
+
+SDL_Color dimColor(SDL_Color color, float factor) {
+    color.r = static_cast<Uint8>(std::clamp(static_cast<int>(color.r * factor), 0, 255));
+    color.g = static_cast<Uint8>(std::clamp(static_cast<int>(color.g * factor), 0, 255));
+    color.b = static_cast<Uint8>(std::clamp(static_cast<int>(color.b * factor), 0, 255));
+    return color;
+}
+
+} // namespace
+
 void StringGrid::drawCell(SDL_Renderer* renderer, size_t row, size_t col,
                          int screenX, int screenY, int width, int height,
                          SDL_Color cellBackgroundColor, SDL_Color textColor, const SharedFont& font) {
-    SetDrawColor(renderer, cellBackgroundColor);
+    const RowMetadata* rowMeta = row < m_rowMetadata.size() ? &m_rowMetadata[row] : nullptr;
+    const CellMetadata* cellMeta = cellMetadataAt(row, col);
+    const bool enabled = !rowMeta || rowMeta->enabled;
+
+    SDL_Color effectiveBackground = cellBackgroundColor;
+    if (cellMeta && cellMeta->backgroundColor) {
+        effectiveBackground = *cellMeta->backgroundColor;
+    } else if (rowMeta && rowMeta->backgroundColor) {
+        effectiveBackground = *rowMeta->backgroundColor;
+    }
+    SDL_Color effectiveTextColor = textColor;
+    if (cellMeta && cellMeta->textColor) {
+        effectiveTextColor = *cellMeta->textColor;
+    } else if (rowMeta && rowMeta->textColor) {
+        effectiveTextColor = *rowMeta->textColor;
+    }
+    if (!enabled) {
+        effectiveBackground = dimColor(effectiveBackground, 0.82f);
+        effectiveTextColor = dimColor(effectiveTextColor, 0.5f);
+    }
+
+    SetDrawColor(renderer, effectiveBackground);
     SDL_Rect cellRect = {screenX, screenY, width, height};
     RenderFillRect(renderer, cellRect);
-    
-    if (row < m_data.size() && col < m_data[row].size() && !m_data[row][col].empty()) {
-        if (!font) return;
 
+    int textOffset = 0;
+    const std::optional<std::string>* icon = nullptr;
+    if (cellMeta && cellMeta->icon && !cellMeta->icon->empty()) {
+        icon = &cellMeta->icon;
+    } else if (rowMeta && rowMeta->icon && !rowMeta->icon->empty()) {
+        icon = &rowMeta->icon;
+    }
+    if (icon) {
+        TextureManager& tm = m_manager.getTextureManager();
+        SharedTexture texture = tm.hasTexture(**icon) ? tm.getTexture(**icon) : tm.loadTexture(**icon);
+        if (texture) {
+            int texW = TextureWidth(texture.get());
+            int texH = TextureHeight(texture.get());
+            if (texW > 0 && texH > 0) {
+                const int maxH = std::max(1, height - 4);
+                const int maxW = std::max(1, width - 8);
+                int targetH = std::min(maxH, texH);
+                int targetW = static_cast<int>(static_cast<int64_t>(texW) * targetH / texH);
+                if (targetW > maxW) {
+                    targetW = maxW;
+                    targetH = std::max(1, static_cast<int>(static_cast<int64_t>(texH) * targetW / texW));
+                }
+                SDL_SetTextureBlendMode(texture.get(), SDL_BLENDMODE_BLEND);
+                SDL_Rect iconRect = {screenX + 4, screenY + (height - targetH) / 2, targetW, targetH};
+                RenderTexture(renderer, texture.get(), iconRect);
+                textOffset = targetW + 4;
+            }
+        }
+    }
+
+    if (row < m_data.size() && col < m_data[row].size() && !m_data[row][col].empty() && font) {
         // Lease per cell: acquired on first draw, reused across frames.
         TextureManager::TextLease& lease = cellLease(row, col);
         if (!lease) {
             lease = m_manager.getTextureManager().acquireTextTexture(
-                m_data[row][col], font, textColor);
+                m_data[row][col], font, effectiveTextColor);
         }
-        if (!lease) return;
-        
-        int textWidth = TextureWidth(lease.get());
-        int textHeight = TextureHeight(lease.get());
-        
-        int textX = screenX + 4;
-        int textY = screenY + (height - textHeight) / 2;
-        
-        // No per-cell SDL_SetRenderClipRect (drawDirect set the cell-area clip
-        // once). Crop the source rect instead, exactly like the cached blit.
-        SDL_Rect destRect = {textX, textY, textWidth, textHeight};
-        SDL_Rect textClip = {screenX + 2, screenY, width - 4, height};
-        SDL_Rect visible;
-        if (SDL_GetRectIntersection(&destRect, &textClip, &visible)) {
-            SDL_Rect srcRect = {visible.x - textX, visible.y - textY, visible.w, visible.h};
-            RenderTexture(renderer, lease.get(), &srcRect, &visible);
+        if (lease) {
+            int textWidth = TextureWidth(lease.get());
+            int textHeight = TextureHeight(lease.get());
+
+            int textX = screenX + 4 + textOffset;
+            int textY = screenY + (height - textHeight) / 2;
+
+            // No per-cell SDL_SetRenderClipRect (drawDirect set the cell-area clip
+            // once). Crop the source rect instead, exactly like the cached blit.
+            SDL_Rect destRect = {textX, textY, textWidth, textHeight};
+            SDL_Rect textClip = {screenX + 2 + textOffset, screenY, width - 4 - textOffset, height};
+            SDL_Rect visible;
+            if (textClip.w > 0 && SDL_GetRectIntersection(&destRect, &textClip, &visible)) {
+                SDL_Rect srcRect = {visible.x - textX, visible.y - textY, visible.w, visible.h};
+                RenderTexture(renderer, lease.get(), &srcRect, &visible);
+            }
         }
+    }
+
+    if (m_cellDrawHook) {
+        // Clip the hook to this cell (intersected with the active cell-area /
+        // entry clip) so decoration cannot bleed into neighboring cells; the
+        // previous cell-area clip is restored before the next cell draws.
+        SDL_Rect savedClip{};
+        const bool hadClip = SDL_RenderClipEnabled(renderer);
+        if (hadClip) {
+            SDL_GetRenderClipRect(renderer, &savedClip);
+            SDL_Rect cellClip{};
+            if (SDL_GetRectIntersection(&savedClip, &cellRect, &cellClip)) {
+                SDL_SetRenderClipRect(renderer, &cellClip);
+            } else {
+                SDL_Rect emptyClip{cellRect.x, cellRect.y, 0, 0};
+                SDL_SetRenderClipRect(renderer, &emptyClip);
+            }
+        } else {
+            SDL_SetRenderClipRect(renderer, &cellRect);
+        }
+        m_cellDrawHook(this, renderer, CellCoord{row, col}, cellRect);
+        SDL_SetRenderClipRect(renderer, hadClip ? &savedClip : nullptr);
     }
 }
 

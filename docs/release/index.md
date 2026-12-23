@@ -26,8 +26,9 @@ bezpośrednio przez `SDL_Renderer`.
 | [getting_started.md](getting_started.md) | Instalacja SDL3, kompilacja i linkowanie (C++ i C), pierwszy program |
 | [core.md](core.md) | Fundamenty: `GUIElement`, `GUIManager`, wspólne typy |
 | [patterns.md](patterns.md) | Zalecane wzorce użycia i typowe pułapki |
-| [widgets/](widgets/) | Dokumentacja poszczególnych widgetów (np. [widgets/Button.md](widgets/Button.md), [widgets/Slider.md](widgets/Slider.md)) |
-| [composites.md](composites.md) | Gotowe okna dialogowe: `DialogBox`, `MessageBox`, `FileDialog`, `ColorDialog`, `FormDialog` (baza `ModalDialog`) |
+| [layouts.md](layouts.md) | Layouty: `Anchor`, `Dock`, `StackLayout`, automatyczny relayout (`invalidateLayout`/`flushLayout`) |
+| [widgets/](widgets/) | Dokumentacja poszczególnych widgetów (np. [widgets/Button.md](widgets/Button.md), [widgets/Slider.md](widgets/Slider.md), [widgets/Canvas2D.md](widgets/Canvas2D.md), [widgets/WorldView.md](widgets/WorldView.md)) |
+| [composites.md](composites.md) | Gotowe okna dialogowe: `DialogBox`, `MessageBox`, `FileDialog`, `ColorDialog`, `FormDialog`, `ListDialog`/`ChoiceDialog` (baza `ModalDialog`; modalność, role, scrim) |
 | [managers.md](managers.md) | Menedżery: `GUIManager`, `TimerManager`, `AnimationManager`, `FontManager`, `TextureManager`, `ScreenManager`, `WindowManager` |
 | [resources.md](resources.md) | Zasoby: tekstury, fonty, animacje, asset embedded, typy pomocnicze |
 | [c_api.md](c_api.md) | API C (`sdl_gui.h`) — tworzenie kontekstu, widgety, animacje i timery z poziomu C |

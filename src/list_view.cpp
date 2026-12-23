@@ -20,6 +20,11 @@ ListView::ListView(GUIManager& manager, int x, int y, int width, int height)
             m_onRowClick(this, cell.row);
         }
     });
+    setOnCellClickWithId([this](StringGrid*, CellCoord cell, const std::string& rowId) {
+        if (m_onRowClickWithId) {
+            m_onRowClickWithId(this, cell.row, rowId);
+        }
+    });
     
     setOnCellDoubleClick([this](StringGrid*, CellCoord cell) {
         if (m_onRowDoubleClick) {
@@ -29,47 +34,62 @@ ListView::ListView(GUIManager& manager, int x, int y, int width, int height)
             m_onRowActivate(this, cell.row);
         }
     });
+    setOnCellDoubleClickWithId([this](StringGrid*, CellCoord cell, const std::string& rowId) {
+        if (m_onRowDoubleClickWithId) {
+            m_onRowDoubleClickWithId(this, cell.row, rowId);
+        }
+        if (m_onRowActivateWithId) {
+            m_onRowActivateWithId(this, cell.row, rowId);
+        }
+    });
 }
 
 void ListView::addItem(const std::string& text) {
-    size_t newRow = getRowCount();
-    setRowCount(newRow + 1);
-    setCellText(newRow, 0, text);
+    insertRow(getRowCount(), {text});
+}
+
+void ListView::addItem(const Item& item) {
+    insertRow(getRowCount(), {item.text}, item.metadata);
+}
+
+void ListView::addItem(const std::string& text, const RowMetadata& metadata) {
+    insertRow(getRowCount(), {text}, metadata);
 }
 
 void ListView::insertItem(size_t index, const std::string& text) {
-    size_t count = getRowCount();
-    index = std::min(index, count);
-    
-    setRowCount(count + 1);
-    
-    for (size_t row = count; row > index; --row) {
-        setCellText(row, 0, getCellText(row - 1, 0));
-    }
-    
-    setCellText(index, 0, text);
+    insertRow(index, {text});
+}
+
+void ListView::insertItem(size_t index, const Item& item) {
+    insertRow(index, {item.text}, item.metadata);
 }
 
 void ListView::removeItem(size_t index) {
-    size_t count = getRowCount();
-    if (index >= count) {
+    removeRow(index);
+}
+
+void ListView::setItems(std::vector<Item> items) {
+    std::vector<GridRow> rows;
+    rows.reserve(items.size());
+    for (auto& item : items) {
+        GridRow row;
+        row.cells.push_back(std::move(item.text));
+        row.metadata = std::move(item.metadata);
+        rows.push_back(std::move(row));
+    }
+    StringGrid::setRows(std::move(rows));
+}
+
+void ListView::updateItem(size_t index, const Item& item) {
+    if (index >= getItemCount()) {
         return;
     }
-    
-    for (size_t row = index; row < count - 1; ++row) {
-        setCellText(row, 0, getCellText(row + 1, 0));
-    }
-    
-    setRowCount(count - 1);
-    
-    auto selected = getSelectedRow();
-    if (selected) {
-        if (*selected == index) {
-            clearSelection();
-        } else if (*selected > index) {
-            setSelectedRow(*selected - 1);
-        }
-    }
+    setItem(index, item.text);
+    setItemMetadata(index, item.metadata);
+}
+
+void ListView::setItemMetadata(size_t index, const RowMetadata& metadata) {
+    setRowMetadata(index, metadata);
 }
 
 void ListView::clearItems() {
@@ -118,6 +138,39 @@ void ListView::setOnRowActivate(RowCallback callback) {
     m_onRowActivate = std::move(callback);
 }
 
+void ListView::setOnRowClickWithId(RowIdCallback callback) {
+    m_onRowClickWithId = std::move(callback);
+}
+
+void ListView::setOnRowDoubleClickWithId(RowIdCallback callback) {
+    m_onRowDoubleClickWithId = std::move(callback);
+}
+
+void ListView::setOnRowActivateWithId(RowIdCallback callback) {
+    m_onRowActivateWithId = std::move(callback);
+}
+
+void ListView::setOnRowSelectionChange(RowCallback callback) {
+    m_onRowSelectionChange = std::move(callback);
+}
+
+void ListView::setOnRowSelectionChangeWithId(RowIdCallback callback) {
+    m_onRowSelectionChangeWithId = std::move(callback);
+}
+
+void ListView::onSelectionDidChange(const std::optional<SelectionRange>& range, const std::string& rowId) {
+    if (!range) {
+        return;
+    }
+    const size_t row = range->start.row;
+    if (m_onRowSelectionChange) {
+        m_onRowSelectionChange(this, row);
+    }
+    if (m_onRowSelectionChangeWithId) {
+        m_onRowSelectionChangeWithId(this, row, rowId);
+    }
+}
+
 ComponentType ListView::getComponentTypeId() const {
     return ComponentType::ListView;
 }
@@ -131,10 +184,16 @@ bool ListView::handleSelf(const SDL_Event& e) {
                 return false;
             case SDLK_RETURN:
             case SDLK_KP_ENTER:
-                if (m_onRowActivate) {
+                if (m_onRowActivate || m_onRowActivateWithId) {
                     auto selected = getSelectedRow();
-                    if (selected) {
-                        m_onRowActivate(this, *selected);
+                    if (selected && isRowEnabled(*selected)) {
+                        const std::string rowId(getRowId(*selected));
+                        if (m_onRowActivate) {
+                            m_onRowActivate(this, *selected);
+                        }
+                        if (m_onRowActivateWithId) {
+                            m_onRowActivateWithId(this, *selected, rowId);
+                        }
                         return true;
                     }
                 }

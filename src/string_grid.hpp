@@ -50,6 +50,27 @@ struct VisibleRange {
     int endCol = 0;
 };
 
+struct CellMetadata {
+    std::optional<SDL_Color> backgroundColor = std::nullopt;
+    std::optional<SDL_Color> textColor = std::nullopt;
+    std::optional<std::string> icon = std::nullopt;
+};
+
+struct RowMetadata {
+    std::string id{};
+    bool enabled = true;
+    bool selected = false;
+    bool current = false;
+    std::optional<SDL_Color> backgroundColor = std::nullopt;
+    std::optional<SDL_Color> textColor = std::nullopt;
+    std::optional<std::string> icon = std::nullopt;
+};
+
+struct GridRow {
+    std::vector<std::string> cells;
+    RowMetadata metadata;
+};
+
 class StringGrid : public Panel {
 public:
     StringGrid(GUIManager& manager, int x, int y, int width, int height,
@@ -71,6 +92,34 @@ public:
     void setCellText(size_t row, size_t col, std::string_view text);
     [[nodiscard]] std::string_view getCellText(size_t row, size_t col) const;
     void clear();
+
+    // Batch row/cell APIs. Row metadata (id/enabled/colors/icon) and per-cell
+    // metadata stay aligned with the cells across resizes, inserts, removes,
+    // sorting and clear. Row ids are opaque strings carried by callbacks.
+    void setRows(std::vector<GridRow> rows);
+    void setRow(size_t row, const std::vector<std::string>& cells, const RowMetadata& metadata = {});
+    void insertRow(size_t row, const std::vector<std::string>& cells = {}, const RowMetadata& metadata = {});
+    void removeRow(size_t row);
+
+    void setRowMetadata(size_t row, const RowMetadata& metadata);
+    [[nodiscard]] RowMetadata getRowMetadata(size_t row) const;
+    void setRowId(size_t row, std::string id);
+    [[nodiscard]] std::string_view getRowId(size_t row) const;
+    void setRowEnabled(size_t row, bool enabled);
+    [[nodiscard]] bool isRowEnabled(size_t row) const;
+    void setRowSelected(size_t row, bool selected);
+    [[nodiscard]] bool isRowSelected(size_t row) const;
+    void setCurrentRow(size_t row);
+    [[nodiscard]] bool isRowCurrent(size_t row) const;
+    void setRowBackgroundColor(size_t row, std::optional<SDL_Color> color);
+    void setRowTextColor(size_t row, std::optional<SDL_Color> color);
+    void setRowIcon(size_t row, std::optional<std::string> icon);
+
+    void setCellMetadata(size_t row, size_t col, const CellMetadata& metadata);
+    [[nodiscard]] CellMetadata getCellMetadata(size_t row, size_t col) const;
+    void setCellBackgroundColor(size_t row, size_t col, std::optional<SDL_Color> color);
+    void setCellTextColor(size_t row, size_t col, std::optional<SDL_Color> color);
+    void setCellIcon(size_t row, size_t col, std::optional<std::string> icon);
     
     // Sorting
     void sortByColumn(size_t col, SortDirection dir);
@@ -133,11 +182,29 @@ public:
     using CellCallback = std::function<void(StringGrid*, CellCoord)>;
     using EditCallback = std::function<void(StringGrid*, CellCoord, std::string)>;
     using SelectionCallback = std::function<void(StringGrid*, SelectionRange)>;
-    
+    using CellIdCallback = std::function<void(StringGrid*, CellCoord, const std::string& rowId)>;
+    using EditIdCallback = std::function<void(StringGrid*, CellCoord, const std::string& text, const std::string& rowId)>;
+    using SelectionIdCallback = std::function<void(StringGrid*, SelectionRange, const std::string& rowId)>;
+
     void setOnCellClick(CellCallback callback);
     void setOnCellDoubleClick(CellCallback callback);
     void setOnCellEdit(EditCallback callback);
     void setOnSelectionChange(SelectionCallback callback);
+    void setOnCellClickWithId(CellIdCallback callback);
+    void setOnCellDoubleClickWithId(CellIdCallback callback);
+    void setOnCellEditWithId(EditIdCallback callback);
+    void setOnSelectionChangeWithId(SelectionIdCallback callback);
+    void setOnCellActivate(CellCallback callback);
+    void setOnCellActivateWithId(CellIdCallback callback);
+
+    // Optional per-cell custom draw hook. Invoked for every rendered cell after
+    // the cell background and default icon/text content, before the selection
+    // overlay. The cell-area clip is already active and the rect is clipped to
+    // the cell; the hook may paint over the cell or add decoration.
+    using CellDrawHook = std::function<void(StringGrid*, SDL_Renderer*, CellCoord, const SDL_Rect&)>;
+    void setCellDrawHook(CellDrawHook hook);
+    void clearCellDrawHook();
+    [[nodiscard]] bool hasCellDrawHook() const;
     
     // GUIElement overrides
     bool handleSelf(const SDL_Event& e) override;
@@ -154,6 +221,7 @@ public:
 protected:
     [[nodiscard]] bool wantsDirectRender() const override { return true; }
     void drawDirect(SDL_Renderer* renderer) override;
+    virtual void onSelectionDidChange(const std::optional<SelectionRange>& range, const std::string& rowId);
 
 private:
     // Helper methods
@@ -204,6 +272,8 @@ private:
     
     // Data
     std::vector<std::vector<std::string>> m_data;
+    std::vector<RowMetadata> m_rowMetadata;
+    std::vector<std::vector<CellMetadata>> m_cellMetadata;
     std::vector<int> m_columnWidths;
     std::vector<std::string> m_columnHeaders;
 
@@ -261,6 +331,31 @@ private:
     CellCallback m_onCellDoubleClick;
     EditCallback m_onCellEdit;
     SelectionCallback m_onSelectionChange;
+    CellIdCallback m_onCellClickWithId;
+    CellIdCallback m_onCellDoubleClickWithId;
+    EditIdCallback m_onCellEditWithId;
+    SelectionIdCallback m_onSelectionChangeWithId;
+    CellCallback m_onCellActivate;
+    CellIdCallback m_onCellActivateWithId;
+    CellDrawHook m_cellDrawHook;
+
+    // Keyboard typeahead state
+    std::string m_typeaheadBuffer;
+    Uint64 m_typeaheadLastTick = 0;
+
+    // Metadata helpers
+    void resetRowCellTextures(size_t row);
+    void resetCellTextTexture(size_t row, size_t col);
+    void updateSelectionMetadata();
+    void clampSelectionToBounds();
+    bool isCellEnabled(size_t row, size_t col) const;
+    [[nodiscard]] std::string_view rowIdAt(size_t row) const;
+    [[nodiscard]] CellMetadata* cellMetadataAt(size_t row, size_t col);
+    [[nodiscard]] const CellMetadata* cellMetadataAt(size_t row, size_t col) const;
+    [[nodiscard]] std::optional<size_t> findNextEnabledRow(size_t from, int direction) const;
+    [[nodiscard]] std::optional<size_t> findFirstEnabledRow() const;
+    [[nodiscard]] std::optional<size_t> findLastEnabledRow() const;
+    [[nodiscard]] std::optional<size_t> findTypeaheadMatch(const std::string& query, size_t startRow) const;
     
     // Sorting
     SortDirection m_sortDirection = SortDirection::None;

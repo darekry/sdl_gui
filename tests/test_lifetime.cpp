@@ -5,6 +5,7 @@
 
 #include "test_helper.hpp"
 #include "../src/button.hpp"
+#include "../src/canvas2d.hpp"
 #include "../src/checkbox.hpp"
 #include "../src/combobox.hpp"
 #include "../src/gui_manager.hpp"
@@ -13,9 +14,12 @@
 #include "../src/panel.hpp"
 #include "../src/slider.hpp"
 #include "../src/text_input.hpp"
+#include "../src/text_area.hpp"
+#include "../src/theme_presets.hpp"
 #include "../src/editor/editor_state.hpp"
 #include "../src/editor/preview_window.hpp"
 #include "../src/widget_factory.hpp"
+#include "../src/composite/list_dialog.hpp"
 
 extern "C" {
 #include "../src/sdl_gui.h"
@@ -183,10 +187,12 @@ TEST_CASE("Lifetime - WidgetFactory single registry", "[lifetime]") {
             {"AnimatedImage", ComponentType::AnimatedImage},
             {"Image", ComponentType::Image},
             {"Canvas", ComponentType::Canvas},
+            {"Canvas2D", ComponentType::Canvas2D},
             {"ProgressBar", ComponentType::ProgressBar},
             {"ScrollArea", ComponentType::ScrollArea},
             {"WorldView", ComponentType::WorldView},
             {"ArcContainer", ComponentType::ArcContainer},
+            {"ListDialog", ComponentType::ListDialog},
         };
         for (auto [name, id] : cases) {
             INFO("type = " << name);
@@ -244,6 +250,284 @@ TEST_CASE("Lifetime - WidgetFactory single registry", "[lifetime]") {
         auto arc = WidgetFactory::create(manager, "ArcContainer", props);
         REQUIRE(arc);
         REQUIRE(arc->getComponentTypeId() == ComponentType::ArcContainer);
+    }
+}
+
+TEST_CASE("Lifetime - WidgetFactory new widget props", "[lifetime]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+
+    SECTION("Canvas2D registry, default size and construction") {
+        REQUIRE(WidgetFactory::isKnownType("Canvas2D"));
+        const auto types = WidgetFactory::knownTypes();
+        REQUIRE(std::find(types.begin(), types.end(), "Canvas2D") != types.end());
+        REQUIRE(WidgetFactory::defaultSize("Canvas2D") == std::pair<int, int>{320, 240});
+
+        auto bare = WidgetFactory::createBare(manager, "Canvas2D", 5, 6, 120, 80);
+        REQUIRE(bare);
+        REQUIRE(bare->getComponentTypeId() == ComponentType::Canvas2D);
+        auto* bareCanvas = dynamic_cast<Canvas2D*>(bare.get());
+        REQUIRE(bareCanvas != nullptr);
+        REQUIRE(bareCanvas->getX() == 5);
+        REQUIRE(bareCanvas->getY() == 6);
+        REQUIRE(bareCanvas->getWidth() == 120);
+        REQUIRE(bareCanvas->getHeight() == 80);
+
+        WidgetProps props;
+        props.x = 1;
+        props.y = 2;
+        auto canvas = WidgetFactory::create(manager, "Canvas2D", props);
+        REQUIRE(canvas);
+        REQUIRE(canvas->getComponentTypeId() == ComponentType::Canvas2D);
+        REQUIRE(canvas->getWidth() == 320);
+        REQUIRE(canvas->getHeight() == 240);
+    }
+
+    SECTION("Label wrapWidth and autoHeight props") {
+        WidgetProps props;
+        props.text = "wrapped";
+        props.wrapWidth = 120;
+        props.autoHeight = false;
+        auto labelEl = WidgetFactory::create(manager, "Label", props);
+        auto* label = dynamic_cast<Label*>(labelEl.get());
+        REQUIRE(label != nullptr);
+        REQUIRE(label->getWrapWidth() == 120);
+        REQUIRE_FALSE(label->isAutoHeight());
+
+        WidgetProps defaults;
+        auto defaultEl = WidgetFactory::create(manager, "Label", defaults);
+        auto* defaultLabel = dynamic_cast<Label*>(defaultEl.get());
+        REQUIRE(defaultLabel != nullptr);
+        REQUIRE(defaultLabel->getWrapWidth() == 0);
+        REQUIRE(defaultLabel->isAutoHeight());
+    }
+
+    SECTION("TextArea theme font and scrollbar props") {
+        WidgetProps props;
+        props.text = "hello";
+        props.w = 100;
+        props.h = 60;
+        props.useThemeFont = true;
+        auto taEl = WidgetFactory::create(manager, "TextArea", props);
+        auto* ta = dynamic_cast<TextArea*>(taEl.get());
+        REQUIRE(ta != nullptr);
+
+        Style style;
+        style.fontName = "assets/fonts/CustomTheme.ttf";
+        style.fontSize = 21;
+        ta->setStyle(ElementState::Normal, style);
+        REQUIRE(ta->getFontPath() == "assets/fonts/CustomTheme.ttf");
+        REQUIRE(ta->getFontSize() == 21);
+
+        WidgetProps explicitFont;
+        explicitFont.fontSize = 13;
+        auto explicitEl = WidgetFactory::create(manager, "TextArea", explicitFont);
+        auto* explicitTa = dynamic_cast<TextArea*>(explicitEl.get());
+        REQUIRE(explicitTa != nullptr);
+        REQUIRE(explicitTa->getFontSize() == 13);
+
+        WidgetProps noScrollbar;
+        noScrollbar.scrollbarVisible = false;
+        auto noScrollEl = WidgetFactory::create(manager, "TextArea", noScrollbar);
+        auto* noScroll = dynamic_cast<TextArea*>(noScrollEl.get());
+        REQUIRE(noScroll != nullptr);
+        REQUIRE_FALSE(noScroll->isScrollbarVisible());
+
+        auto bare = WidgetFactory::createBare(manager, "TextArea", 0, 0, 120, 60);
+        auto* bareTa = dynamic_cast<TextArea*>(bare.get());
+        REQUIRE(bareTa != nullptr);
+        REQUIRE(bareTa->getWidth() == 120);
+        REQUIRE(bareTa->getHeight() == 60);
+    }
+
+    SECTION("ListView metadata items") {
+        WidgetProps props;
+        WidgetListItemSpec first;
+        first.text = "first";
+        first.id = "id1";
+        first.enabled = false;
+        first.backgroundColor = SDL_Color{1, 2, 3, 255};
+        WidgetListItemSpec second;
+        second.text = "second";
+        second.id = "id2";
+        second.current = true;
+        second.textColor = SDL_Color{4, 5, 6, 255};
+        second.icon = "ico";
+        props.listItems = {first, second};
+
+        auto lvEl = WidgetFactory::create(manager, "ListView", props);
+        auto* lv = dynamic_cast<ListView*>(lvEl.get());
+        REQUIRE(lv != nullptr);
+        REQUIRE(lv->getItemCount() == 2);
+        REQUIRE(lv->getItem(0) == "first");
+        REQUIRE(lv->getItem(1) == "second");
+
+        const RowMetadata firstMeta = lv->getRowMetadata(0);
+        REQUIRE(firstMeta.id == "id1");
+        REQUIRE_FALSE(firstMeta.enabled);
+        REQUIRE(firstMeta.backgroundColor == SDL_Color{1, 2, 3, 255});
+
+        const RowMetadata secondMeta = lv->getRowMetadata(1);
+        REQUIRE(secondMeta.id == "id2");
+        REQUIRE(secondMeta.enabled);
+        REQUIRE(secondMeta.textColor == SDL_Color{4, 5, 6, 255});
+        REQUIRE(secondMeta.icon == std::optional<std::string>{"ico"});
+        REQUIRE(lv->getSelectedRow() == 1u);
+        REQUIRE(secondMeta.current);
+
+        WidgetProps legacy;
+        legacy.items = {"one", "two"};
+        auto legacyEl = WidgetFactory::create(manager, "ListView", legacy);
+        auto* legacyLv = dynamic_cast<ListView*>(legacyEl.get());
+        REQUIRE(legacyLv != nullptr);
+        REQUIRE(legacyLv->getItemCount() == 2);
+        REQUIRE(legacyLv->getItem(1) == "two");
+    }
+
+    SECTION("StringGrid rows metadata") {
+        WidgetProps props;
+        props.hasGridRows = true;
+        WidgetGridRowSpec first;
+        first.cells = {"a", "b"};
+        first.id = "r1";
+        first.current = true;
+        WidgetGridRowSpec second;
+        second.cells = {"c", "d"};
+        second.id = "r2";
+        second.enabled = false;
+        second.backgroundColor = SDL_Color{7, 8, 9, 255};
+        second.icon = "ico";
+        props.gridRows = {first, second};
+
+        auto gridEl = WidgetFactory::create(manager, "StringGrid", props);
+        auto* grid = dynamic_cast<StringGrid*>(gridEl.get());
+        REQUIRE(grid != nullptr);
+        REQUIRE(grid->getRowCount() == 2);
+        REQUIRE(grid->getColumnCount() == 2);
+        REQUIRE(grid->getCellText(0, 1) == "b");
+        REQUIRE(grid->getRowId(0) == "r1");
+        REQUIRE(grid->getSelectedCell() == std::optional<CellCoord>{CellCoord{0, 0}});
+        REQUIRE_FALSE(grid->isRowEnabled(1));
+        REQUIRE(grid->getRowMetadata(1).backgroundColor == SDL_Color{7, 8, 9, 255});
+        REQUIRE(grid->getRowMetadata(1).icon == std::optional<std::string>{"ico"});
+    }
+
+    SECTION("theme presets define Canvas2D styles") {
+        const Theme themes[] = {
+            ThemePresets::createWindows95Theme(),
+            ThemePresets::createLightTheme(),
+            ThemePresets::createDarkTheme(),
+            ThemePresets::createHighContrastTheme(),
+        };
+        for (const Theme& theme : themes) {
+            const Style canvas = theme.getStyle(ComponentType::Canvas, ElementState::Normal);
+            const Style canvas2d = theme.getStyle(ComponentType::Canvas2D, ElementState::Normal);
+            REQUIRE(canvas2d.backgroundColor.has_value());
+            REQUIRE(canvas2d.backgroundColor == canvas.backgroundColor);
+            REQUIRE(canvas2d.borderWidth == canvas.borderWidth);
+            REQUIRE(canvas2d.borderColor == canvas.borderColor);
+        }
+    }
+
+    SECTION("ListDialog registry, default size and construction") {
+        REQUIRE(WidgetFactory::isKnownType("ListDialog"));
+        REQUIRE(WidgetFactory::isKnownType("ChoiceDialog"));
+        const auto types = WidgetFactory::knownTypes();
+        REQUIRE(std::find(types.begin(), types.end(), "ListDialog") != types.end());
+        REQUIRE(WidgetFactory::defaultSize("ListDialog") ==
+                std::pair<int, int>{460, 340});
+        REQUIRE(WidgetFactory::defaultSize("ChoiceDialog") ==
+                std::pair<int, int>{460, 340});
+
+        auto bareEl = WidgetFactory::createBare(manager, "ChoiceDialog", 7, 8, 300, 220);
+        REQUIRE(bareEl);
+        REQUIRE(bareEl->getComponentTypeId() == ComponentType::ListDialog);
+        auto* bare = dynamic_cast<ListDialog*>(bareEl.get());
+        REQUIRE(bare != nullptr);
+        REQUIRE(bare->getX() == 7);
+        REQUIRE(bare->getY() == 8);
+        REQUIRE(bare->getWidth() == 300);
+        REQUIRE(bare->getHeight() == 220);
+        REQUIRE(bare->getTitle().empty());
+        REQUIRE(bare->getPrompt().empty());
+        REQUIRE(bare->getListView() != nullptr);
+    }
+
+    SECTION("ListDialog title, prompt and item metadata props") {
+        WidgetProps props;
+        props.x = 3;
+        props.y = 4;
+        props.w = 360;
+        props.h = 260;
+        props.title = "Pick";
+        props.prompt = "Choose a row";
+        WidgetListItemSpec first;
+        first.id = "a";
+        first.text = "Alpha";
+        first.enabled = true;
+        WidgetListItemSpec second;
+        second.id = "b";
+        second.text = "Beta";
+        second.enabled = true;
+        second.current = true;
+        WidgetListItemSpec third;
+        third.id = "c";
+        third.text = "Gamma";
+        third.enabled = false;
+        props.listItems = {first, second, third};
+
+        auto el = WidgetFactory::create(manager, "ListDialog", props);
+        REQUIRE(el);
+        auto* dlg = dynamic_cast<ListDialog*>(el.get());
+        REQUIRE(dlg != nullptr);
+        REQUIRE(dlg->getX() == 3);
+        REQUIRE(dlg->getY() == 4);
+        REQUIRE(dlg->getWidth() == 360);
+        REQUIRE(dlg->getHeight() == 260);
+        REQUIRE(dlg->getTitle() == "Pick");
+        REQUIRE(dlg->getPrompt() == "Choose a row");
+        REQUIRE(dlg->getItems().size() == 3);
+        REQUIRE(dlg->getItems()[0].id == "a");
+        REQUIRE(dlg->getItems()[1].text == "Beta");
+        REQUIRE(dlg->getItems()[1].current);
+        REQUIRE_FALSE(dlg->getItems()[2].enabled);
+        REQUIRE(dlg->getSelectedIndex() == std::optional<size_t>{1});
+        REQUIRE(dlg->getSelectedId() == std::optional<std::string>{"b"});
+
+        WidgetProps legacy;
+        legacy.items = {"one", "two"};
+        auto legacyEl = WidgetFactory::create(manager, "ListDialog", legacy);
+        auto* legacyDlg = dynamic_cast<ListDialog*>(legacyEl.get());
+        REQUIRE(legacyDlg != nullptr);
+        REQUIRE(legacyDlg->getWidth() == 460);
+        REQUIRE(legacyDlg->getHeight() == 340);
+        REQUIRE(legacyDlg->getTitle().empty());
+        REQUIRE(legacyDlg->getItems().size() == 2);
+        REQUIRE(legacyDlg->getItems()[0].text == "one");
+        REQUIRE(legacyDlg->getSelectedIndex() == std::optional<size_t>{0});
+
+        WidgetProps byIndex;
+        byIndex.items = {"zero", "one", "two"};
+        byIndex.hasSelectedIndex = true;
+        byIndex.selectedIndex = 2;
+        auto idxEl = WidgetFactory::create(manager, "ChoiceDialog", byIndex);
+        auto* idxDlg = dynamic_cast<ListDialog*>(idxEl.get());
+        REQUIRE(idxDlg != nullptr);
+        REQUIRE(idxDlg->getSelectedIndex() == std::optional<size_t>{2});
+    }
+
+    SECTION("theme presets define ListDialog dialog surface styles") {
+        const Theme themes[] = {
+            ThemePresets::createWindows95Theme(),
+            ThemePresets::createLightTheme(),
+            ThemePresets::createDarkTheme(),
+            ThemePresets::createHighContrastTheme(),
+        };
+        for (const Theme& theme : themes) {
+            const Style dialog = theme.getStyle(ComponentType::DialogBox, ElementState::Normal);
+            const Style listDialog = theme.getStyle(ComponentType::ListDialog, ElementState::Normal);
+            REQUIRE(listDialog == dialog);
+        }
     }
 }
 

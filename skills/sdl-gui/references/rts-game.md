@@ -20,23 +20,42 @@ selection box) must be drawn by hand with SDL3 API on the same
 Because widgets render into cached textures, an unchanged HUD costs almost
 nothing per frame; only world drawing runs every frame.
 
-### Alternative: world entities as widgets under WorldView
+### Alternative: WorldView camera + Canvas2D world content
 
-When units need widget behavior (click selection, hover tooltips, animated
-sheets, HP overlays), keep the sim texture-free and render each entity with
-an `AnimatedImage`-based widget parented to a `WorldView` camera
-(`dist/docs/widgets/WorldView.md`):
+When the world needs camera pan/zoom with less hand-written projection, use
+`WorldView` (`dist/docs/widgets/WorldView.md`). It maps
+`screen = (world - camera) * zoom`, clamps the camera to the world and
+provides:
 
-- sim objects hold only a position/size/collision struct (no `SDL_Texture*`,
-  no renderer); view state (animation row, stepping, HP fraction, selection)
-  is polled per frame;
-- `WorldView::addWorldChild` puts widgets in **world coordinates**; the camera
-  (`setCamera`, clamped) translates to screen. World smaller than the view =
-  camera `(0,0)` and 1:1 layout;
-- input: convert with `screenToWorld` before hitting the sim, draw world-space
-  outlines with `worldToScreen`;
-- HUD (`Panel`/`Button`/`Label`) stays top-level; the world view is one more
-  top-level element between the background and the HUD.
+- **Zoom API**: `setZoom`/`getZoom`, `setZoomLimits(min, max)` (default
+  0.25..8), `zoomBy(factor)` (around view center), `zoomAt(vx, vy, factor)`
+  (keeps the world point under the cursor), `panBy` (world units),
+  `panByScreen` (screen pixels), `centerOn`, `getViewTransform`,
+  `worldToScreen`/`screenToWorld` (local viewport coords, rounded).
+- **Built-in gestures** (can be toggled with `setPanByDragEnabled`/
+  `setWheelZoomEnabled`): LMB/MMB drag on the background pans 1:1 screen
+  pixels with mouse capture (continues outside the view); wheel zooms around
+  the cursor (`factor = wheelZoomFactor ^ wheelY`, default `1.1`). Clicks on
+  world child widgets are left to the child. Keyboard pan is not built in —
+  handle arrows/WASD and call `panBy` (see `examples/72_world_zoom.cpp`).
+- **Zoomed content — `Canvas2D` in world coordinates**:
+  `Canvas2D* canvas = view->createCanvasContent()` creates a transparent
+  `Canvas2D` (owned by the view, above legacy children) whose
+  `ViewTransform` mirrors camera/zoom. Draw map/units/overlays with retained
+  commands in **world coordinates** (`fillRect`, `polyline`, `text`, `image`,
+  `pushClip`/`pushTransform`, `setOnPaint` rebuild) — they map exactly like
+  `worldToScreen()`. This is the right choice when `zoom != 1`.
+- **Legacy `addWorldChild`** widgets are translated by the rounded camera but
+  **not scaled** when `zoom != 1`: use them at `zoom == 1` (clickable
+  `AnimatedImage` entities, hover tooltips) or switch to `Canvas2D` content
+  for zoomed rendering.
+- `setOnCameraChanged(cb)` fires only on effective camera/zoom changes
+  (clamped no-ops don't fire); convert pointer coords with
+  `screenToWorld` after subtracting the view's absolute position; draw
+  world-space outlines with `worldToScreen`.
+- HUD (`Panel`/`Button`/`Label`, or a `Canvas2D` HUD board) stays top-level;
+  the world view is one more top-level element between the background and the
+  HUD.
 
 ## Screen flow (menu / gameplay / pause)
 
@@ -176,33 +195,51 @@ object outlives the animation.
 
 - `Screen::handleEvent` receives every `SDL_Event` when the screen is
   active. Handle `SDL_EVENT_MOUSE_MOTION`, `SDL_EVENT_MOUSE_BUTTON_DOWN/UP`
-  for camera pan and rubber-band selection (draw the box in `World::render`).
+  for camera pan and rubber-band selection (draw the box in `World::render`),
+  or let `WorldView` do pan/wheel zoom for the map.
+- **Pointer callbacks on widgets**: use `setOnPointerDown/Up/Move/Wheel`,
+  `setOnHoverEnter/Leave` and `setOnDragStart/Move/End` instead of raw mouse
+  parsing for custom widgets/map overlays (`Canvas2D`, `Panel`, unit widgets).
+  Callbacks bubble from the deepest hit enabled element; returning `true`
+  consumes. Declaring `onDrag*` auto-captures the mouse on LMB down with
+  movement outside bounds; `PointerEvent` has window and per-recipient local
+  coordinates plus wheel deltas. Set `setCursorShape(...)` for crosshair,
+  move, resize, wait etc. — deepest non-Default shape wins.
 - Override `wantsPreProcessEvent()` returning `true` when the game must see
-  clicks before GUI widgets (map clicks vs. HUD buttons).
+  clicks before GUI widgets (map clicks vs. HUD buttons). An active modal
+  dialog blocks background pointer/keyboard/wheel/hover/cursor events
+  regardless of the screen handler.
 - Keyboard: `SDL_EVENT_KEY_DOWN` (arrows/WASD for camera, hotkeys for
   building); GUI keyboard focus is separate — buttons handle their own keys.
+  `WorldView` has no built-in keyboard pan; call `panBy`/`panByScreen`.
 - Gamepad: open with `SDL_OpenGamepad(deviceID)` on
   `SDL_EVENT_GAMEPAD_ADDED`, read axes/buttons in `Screen::handleEvent`;
   see `examples/43_gamepad_controller.cpp` for a D-pad grid + focus pattern.
 
 - On `SDL_EVENT_WINDOW_RESIZED` call `manager.handleResize(w, h)` so anchors
-  (HUD) reposition.
+  (HUD) reposition — the rest is handled by automatic relayout
+  (`invalidateLayout`/`flushLayout` in `update`/`render`); don't call
+  `relayout_now()` per frame.
 
 ## HUD patterns
 
 - Resource bar: `Panel` with `Anchor::topBar(h, margin, margin)`, children
   `Label`s positioned relative to the panel. Update values via `ElementRef`
   captured before `std::move`.
-- Minimap: a small `Panel` or a custom widget — the simplest approach is a
-  raw SDL texture/drawing updated when the world changes, blitted in
-  `World::render` under the GUI layer.
+- Minimap: a small `Panel` with a `Canvas2D` board (retained rects/dots in
+  normalized or map coordinates, rebuilt via `setOnPaint`/`markCommandsDirty`
+  only when the world changes), or a raw SDL texture drawn in
+  `World::render` under the GUI layer. Click map coordinates via pointer
+  callbacks or `screenToWorld`.
 - Selection info: `Label` under the top bar, updated on selection change —
   do not update every frame.
 - Build menu / unit buttons: `Button` grid inside a `Panel`; each button's
   callback triggers a build order. Use `setTooltip` on buttons for hints.
 - Unit health bars: draw with `SDL_RenderRect` in `World::render` (world
-  layer) — not with `ProgressBar` (a widget).
-- Production queue / event log: `ListView` (append-only rows) or `TextArea`.
+  layer) or as `Canvas2D` world commands under `WorldView` — not with
+  `ProgressBar` (a widget).
+- Production queue / event log: `ListView` (append-only rows, row metadata for
+  icons/colors) or `TextArea` (word wrap, scrollbar).
 
 ## Dialogs
 
@@ -217,15 +254,38 @@ manager.addElement(std::move(dlg));
 // color picker (factory adds itself, callback fires on OK only):
 ColorDialog::create(manager, "Team color", SDL_Color{200, 60, 60, 255},
                     [](SDL_Color c) { /* apply team color */ });
+
+// modal single-choice list (result = selected index or -1 on cancel):
+ListDialog* pick = ListDialog::create(manager, "Choose target", "Select one", {
+    {"north", "North base", true, false},
+    {"ruins", "Ruins (disabled)", false, false},
+    {"south", "South base", true, true},
+});
+pick->setOnSelect([](ListDialog* d, const std::string& id, size_t index) {
+    // use id/index; d->getResult() == index
+});
+pick->setOnCancel([](ListDialog*) { /* result -1 */ });
 ```
 
-Dialogs are overlays: GUI outside them is inert while open. Do not keep the
-dialog pointer in callbacks — it is marked for deletion on button click.
+Dialogs are overlays and active modals: an open, visible dialog
+(`isModal()`) blocks mouse/wheel/keyboard/context-menu/hover/cursor events
+outside its subtree and traps Tab/Shift+Tab; nested dialogs stack with the
+topmost one winning. `Enter` triggers the `DialogButtonRole::Default` button
+(`performClick()`), `Esc` the `Cancel` button or `onCancel()`; enable a scrim
+with `dialog->setScrimEnabled(true)`. Disabled `ListDialog` rows are skipped
+and confirmation with no selectable row is a no-op. Do not keep the dialog
+pointer in callbacks — it is marked for deletion on button click.
 
 ## Performance checklist
 
 - Keep the HUD small and static; update labels only when values change
-  (`setText` marks dirty automatically).
+  (`setText` marks dirty automatically). Use `Canvas2D` retained command
+  lists for custom HUD/minimap drawing and rebuild them via `onPaint` only
+  when marked dirty.
+- Under `WorldView` at `zoom != 1`, draw world content with `Canvas2D`
+  (`createCanvasContent`); legacy `addWorldChild` widgets are not scaled.
+  `setOnCameraChanged` is for HUD coordinate readouts — avoid heavy work per
+  camera change.
 - The world is drawn raw every frame — batch geometry with
   `SDL_RenderGeometry` for many units; avoid per-unit `SDL_RenderTexture`
   when possible.

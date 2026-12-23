@@ -53,6 +53,28 @@ std::string Button::getText() const {
     return m_label ? m_label->getText() : std::string{};
 }
 
+bool Button::performClick() {
+    if (!m_enabled || !m_visible || m_isMarkedForDeletion || !isEffectivelyVisible()) {
+        return false;
+    }
+    for (const GUIElement* ancestor = m_parent; ancestor; ancestor = ancestor->getParent()) {
+        if (!ancestor->isEnabled() || ancestor->isMarkedForDeletion()) {
+            return false;
+        }
+    }
+    m_pressedByMouse = false;
+    if (hasMouseCapture()) {
+        releaseMouse();
+    }
+    if (m_state == ElementState::Pressed) {
+        setState(ElementState::Hover);
+    }
+    if (m_onClick) {
+        m_onClick(this);
+    }
+    return true;
+}
+
 bool Button::handleSelf(const SDL_Event& e) {
     if (!m_enabled || !m_visible) {
         return false;

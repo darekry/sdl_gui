@@ -114,6 +114,7 @@ inline Theme createWindows95Theme() {
     theme.setStyle(ComponentType::ListView, ElementState::Normal, sunkenField(kWhite));
     theme.setStyle(ComponentType::ComboBox, ElementState::Normal, sunkenField(kWhite));
     theme.setStyle(ComponentType::Canvas, ElementState::Normal, sunkenField(kWhite));
+    theme.setStyle(ComponentType::Canvas2D, ElementState::Normal, sunkenField(kWhite));
 
     // StringGrid: white + Sunken; borderColor remains the grid line color
     {
@@ -192,13 +193,21 @@ inline Theme createWindows95Theme() {
         theme.setStyle(ComponentType::Image, ElementState::Normal, s);
     }
 
-    // DialogBox / FileDialog: flat window background, like Panel.
+    // DialogBox / FileDialog / FormDialog / ColorDialog: flat Face windows
+    // (no bevel — see test_theme), navy title bar with white title text.
     {
         Style s;
         s.backgroundColor = constants::kWin95Face;
+        s.borderColor = constants::kWin95Shadow;
+        s.borderWidth = 1;
         s.borderRadius = 0;
+        s.fillColor = kNavy;
+        s.textColor = kHighlightText;
         theme.setStyle(ComponentType::DialogBox, ElementState::Normal, s);
         theme.setStyle(ComponentType::FileDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::FormDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::ColorDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::ListDialog, ElementState::Normal, s);
     }
 
     // Intentionally unset (fall back to the default style above):
@@ -546,6 +555,24 @@ inline Theme createLightTheme() {
         s.borderRadius = 6;
         s.borderColor = kBorder;
         theme.setStyle(ComponentType::Canvas, ElementState::Normal, s);
+        theme.setStyle(ComponentType::Canvas2D, ElementState::Normal, s);
+    }
+
+    // DialogBox / FileDialog / FormDialog / ColorDialog
+    {
+        Style s;
+        s.backgroundColor = kBg;
+        s.borderColor = kBorder;
+        s.borderWidth = 1;
+        s.borderRadius = 8;
+        s.fillColor = kAccent;
+        s.textColor = kWhite;
+        s.fontSize = 16;
+        theme.setStyle(ComponentType::DialogBox, ElementState::Normal, s);
+        theme.setStyle(ComponentType::FileDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::FormDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::ColorDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::ListDialog, ElementState::Normal, s);
     }
 
     return theme;
@@ -839,6 +866,24 @@ inline Theme createDarkTheme() {
         s.borderRadius = 6;
         s.borderColor = kBorder;
         theme.setStyle(ComponentType::Canvas, ElementState::Normal, s);
+        theme.setStyle(ComponentType::Canvas2D, ElementState::Normal, s);
+    }
+
+    // DialogBox / FileDialog / FormDialog / ColorDialog
+    {
+        Style s;
+        s.backgroundColor = kPanelBg;
+        s.borderColor = kBorder;
+        s.borderWidth = 1;
+        s.borderRadius = 8;
+        s.fillColor = kAccent;
+        s.textColor = kWhite;
+        s.fontSize = 16;
+        theme.setStyle(ComponentType::DialogBox, ElementState::Normal, s);
+        theme.setStyle(ComponentType::FileDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::FormDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::ColorDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::ListDialog, ElementState::Normal, s);
     }
 
     return theme;
@@ -1130,6 +1175,24 @@ inline Theme createHighContrastTheme() {
         s.borderRadius = 0;
         s.borderColor = kWhite;
         theme.setStyle(ComponentType::Canvas, ElementState::Normal, s);
+        theme.setStyle(ComponentType::Canvas2D, ElementState::Normal, s);
+    }
+
+    // DialogBox / FileDialog / FormDialog / ColorDialog
+    {
+        Style s;
+        s.backgroundColor = kBlack;
+        s.borderColor = kWhite;
+        s.borderWidth = 2;
+        s.borderRadius = 0;
+        s.fillColor = kYellow;
+        s.textColor = kBlack;
+        s.fontSize = 18;
+        theme.setStyle(ComponentType::DialogBox, ElementState::Normal, s);
+        theme.setStyle(ComponentType::FileDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::FormDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::ColorDialog, ElementState::Normal, s);
+        theme.setStyle(ComponentType::ListDialog, ElementState::Normal, s);
     }
 
     return theme;

@@ -7,12 +7,199 @@
 
 #include "std.hpp"
 
+namespace {
+constexpr int kTextPadding = 2;
+constexpr int kScrollbarWidth = 10;
+constexpr int kScrollbarMinThumb = 16;
+constexpr int kScrollbarMargin = 2;
+constexpr int kDefaultThemeFontSize = 16;
+}  // namespace
+
 TextArea::TextArea(GUIManager& manager, int x, int y, int w, int h, std::string_view font_path, int font_size)
     : TextEditable(manager, x, y, w, h), m_font_path(font_path), m_font_size(font_size) {
-    m_manager.getFontManager().loadFont(m_font_path.c_str(), m_font_size);
+    initialize();
+}
+
+TextArea::TextArea(GUIManager& manager, int x, int y, int w, int h)
+    : TextEditable(manager, x, y, w, h), m_font_size(kDefaultThemeFontSize), m_use_theme_font(true) {
+    initialize();
+}
+
+void TextArea::initialize() {
+    effectiveFont();
     m_needs_texture_update = true;
     m_text_offset_x = 0;
     m_lines.emplace_back("");
+}
+
+std::string TextArea::getFontPath() const {
+    if (!m_use_theme_font) {
+        return m_font_path;
+    }
+    const auto& style = getComposedStyleRef(m_state);
+    if (style.fontName.has_value()) {
+        return *style.fontName;
+    }
+    return constants::kDefaultFontPath;
+}
+
+int TextArea::getFontSize() const {
+    if (!m_use_theme_font) {
+        return m_font_size;
+    }
+    const auto& style = getComposedStyleRef(m_state);
+    if (style.fontSize.has_value()) {
+        return *style.fontSize;
+    }
+    return kDefaultThemeFontSize;
+}
+
+SharedFont TextArea::effectiveFont() {
+    const std::string path = getFontPath();
+    const int size = getFontSize();
+    if (path != m_resolved_font_path || size != m_resolved_font_size) {
+        m_resolved_font_path = path;
+        m_resolved_font_size = size;
+        m_needs_texture_update = true;
+    }
+    return m_manager.getFontManager().loadFont(m_resolved_font_path, m_resolved_font_size);
+}
+
+int TextArea::scrollbarGutter() const {
+    return m_scrollbar_enabled ? kScrollbarWidth : 0;
+}
+
+int TextArea::contentWidth() const {
+    return std::max(0, m_width - 2 * kTextPadding - scrollbarGutter());
+}
+
+int TextArea::contentHeight(int lineHeight) const {
+    return static_cast<int>(m_lines.size()) * lineHeight;
+}
+
+int TextArea::scrollRangeForLayout(int lineHeight) const {
+    const int viewport = std::max(0, m_height - 2 * kTextPadding);
+    return std::max(0, contentHeight(lineHeight) - viewport);
+}
+
+int TextArea::getScrollRange() const {
+    auto* self = const_cast<TextArea*>(this);
+    self->ensureLayout();
+    auto font = self->m_manager.getFontManager().loadFont(self->m_resolved_font_path, self->m_resolved_font_size);
+    if (!font) {
+        return 0;
+    }
+    return self->scrollRangeForLayout(TTF_GetFontHeight(font.get()));
+}
+
+int TextArea::getScrollOffset() const {
+    auto* self = const_cast<TextArea*>(this);
+    self->ensureLayout();
+    return -self->m_scroll_offset_y;
+}
+
+void TextArea::setScrollOffset(int offset) {
+    ensureLayout();
+    auto font = effectiveFont();
+    if (!font) {
+        return;
+    }
+    const int range = scrollRangeForLayout(TTF_GetFontHeight(font.get()));
+    const int clamped = std::clamp(offset, 0, range);
+    if (-clamped != m_scroll_offset_y) {
+        m_scroll_offset_y = -clamped;
+        markDirty();
+    }
+}
+
+void TextArea::clampScroll() {
+    auto font = effectiveFont();
+    if (!font) {
+        return;
+    }
+    const int range = scrollRangeForLayout(TTF_GetFontHeight(font.get()));
+    m_scroll_offset_y = -std::clamp(-m_scroll_offset_y, 0, range);
+}
+
+void TextArea::setScrollbarVisible(bool visible) {
+    const bool enabled = visible;
+    const bool forced = visible;
+    if (m_scrollbar_enabled != enabled || m_scrollbar_forced != forced) {
+        m_scrollbar_enabled = enabled;
+        m_scrollbar_forced = forced;
+        markNeedsUpdate();
+    }
+}
+
+bool TextArea::isScrollbarVisible() const {
+    auto* self = const_cast<TextArea*>(this);
+    self->ensureLayout();
+    if (!self->m_scrollbar_enabled) {
+        return false;
+    }
+    if (self->m_scrollbar_forced) {
+        return true;
+    }
+    auto font = self->m_manager.getFontManager().loadFont(self->m_resolved_font_path, self->m_resolved_font_size);
+    if (!font) {
+        return false;
+    }
+    return self->scrollRangeForLayout(TTF_GetFontHeight(font.get())) > 0;
+}
+
+SDL_Rect TextArea::getScrollbarTrackRect() const {
+    const int width = kScrollbarWidth;
+    const int height = std::max(0, m_height - 2 * kScrollbarMargin);
+    return SDL_Rect{m_width - width - kScrollbarMargin, kScrollbarMargin, width, height};
+}
+
+SDL_Rect TextArea::getScrollbarThumbRect() const {
+    const SDL_Rect track = getScrollbarTrackRect();
+    if (track.h <= 0) {
+        return SDL_Rect{track.x, track.y, track.w, 0};
+    }
+    auto* self = const_cast<TextArea*>(this);
+    self->ensureLayout();
+    auto font = self->m_manager.getFontManager().loadFont(self->m_resolved_font_path, self->m_resolved_font_size);
+    const int lineHeight = font ? TTF_GetFontHeight(font.get()) : 1;
+    const int total = std::max(1, self->contentHeight(lineHeight));
+    const int viewport = std::max(1, m_height - 2 * kTextPadding);
+    const int range = self->scrollRangeForLayout(lineHeight);
+    int thumbHeight = static_cast<int>((static_cast<int64_t>(track.h) * viewport) / total);
+    thumbHeight = std::clamp(thumbHeight, kScrollbarMinThumb, track.h);
+    if (range <= 0) {
+        return SDL_Rect{track.x, track.y, track.w, thumbHeight};
+    }
+    const int offset = std::clamp(-self->m_scroll_offset_y, 0, range);
+    const int travel = std::max(0, track.h - thumbHeight);
+    const int thumbY = track.y + static_cast<int>((static_cast<int64_t>(offset) * travel) / range);
+    return SDL_Rect{track.x, thumbY, track.w, thumbHeight};
+}
+
+void TextArea::ensureLayout() {
+    auto font = effectiveFont();
+    if (m_width != m_layout_width || m_height != m_layout_height) {
+        m_layout_width = m_width;
+        m_layout_height = m_height;
+        m_needs_texture_update = true;
+    }
+    if (m_use_theme_font) {
+        const auto& style = getComposedStyleRef(m_state);
+        const SDL_Color color = style.textColor.value_or(constants::kDefaultTextColor);
+        if (!m_has_last_text_color || color != m_last_text_color) {
+            m_has_last_text_color = true;
+            m_last_text_color = color;
+            m_needs_texture_update = true;
+        }
+    }
+    if (m_needs_texture_update) {
+        recalculateLines();
+        refreshTextures();
+        m_needs_texture_update = false;
+    }
+    if (font) {
+        clampScroll();
+    }
 }
 
 void TextArea::setText(std::string_view text) {
@@ -48,12 +235,20 @@ void TextArea::setOnTextChanged(const std::function<void(TextArea*)>& callback) 
 }
 
 void TextArea::setLocked(bool locked) {
-    bool was = m_locked;
+    const bool was = m_locked;
+    const bool hadFocus = hasKeyboardFocus();
     TextEditable::setLocked(locked);
     if (locked && !was) {
         m_isHovered = false;
+        m_locked_hovered = false;
         setState(ElementState::Normal);
         m_showCursor = false;
+        // Read-only areas keep keyboard focus so scrolling/selection/copy work.
+        if (hadFocus) {
+            m_manager.requestFocus(this);
+        }
+    } else if (!locked && was) {
+        m_locked_hovered = false;
     }
 }
 
@@ -62,7 +257,7 @@ bool TextArea::isLocked() const {
 }
 
 void TextArea::updateTextOffset() {
-    auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+    auto font = effectiveFont();
     if (!font) {
         return;
     }
@@ -83,8 +278,7 @@ void TextArea::updateTextOffset() {
     int cursor_pos_x = 0;
     TTF_GetStringSize(font.get(), text_before_cursor.c_str(), text_before_cursor.length(), &cursor_pos_x, nullptr);
 
-    int padding = 2;
-    int visible_width = getWidth() - (2 * padding);
+    const int visible_width = contentWidth();
 
     if (cursor_pos_x + m_text_offset_x > visible_width) {
         m_text_offset_x = visible_width - cursor_pos_x;
@@ -168,19 +362,15 @@ size_t TextArea::charPosFromRowColumn(size_t row, size_t columnChars) const {
 
 void TextArea::draw(SDL_Renderer* renderer) {
     drawBackgroundAndBorder(renderer);
+    ensureLayout();
 
-    if (m_needs_texture_update) {
-        recalculateLines();
-        refreshTextures();
-        m_needs_texture_update = false;
-    }
-
-    auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+    auto font = effectiveFont();
     if (!font) {
         return;
     }
+    const int line_height = TTF_GetFontHeight(font.get());
 
-    auto clip_rect = SDL_Rect{2, 2, m_width - 4, m_height - 4};
+    const SDL_Rect clip_rect{2, 2, contentWidth(), std::max(0, m_height - 4)};
     SDL_SetRenderClipRect(renderer, &clip_rect);
 
     int yOffset = m_scroll_offset_y;
@@ -194,37 +384,144 @@ void TextArea::draw(SDL_Renderer* renderer) {
                 RenderTexture(renderer, texture.get(), destRect);
             }
         }
-        yOffset += TTF_GetFontHeight(font.get());
+        yOffset += line_height;
     }
 
     SDL_SetRenderClipRect(renderer, nullptr);
+
+    if (isScrollbarVisible()) {
+        drawScrollbar(renderer, line_height);
+    }
 }
 
-bool TextArea::handleSelf(const SDL_Event& e) {
-    if (m_locked || !m_enabled || !m_visible) {
+void TextArea::drawScrollbar(SDL_Renderer* renderer, int line_height) {
+    (void)line_height;
+    const SDL_Rect track = getScrollbarTrackRect();
+    if (track.w <= 0 || track.h <= 0) {
+        return;
+    }
+    const SDL_Rect thumb = getScrollbarThumbRect();
+    const auto& style = getComposedStyleRef(m_state);
+
+    SDL_Color track_color = style.borderColor.value_or(SDL_Color{128, 128, 128, 255});
+    track_color.a = 48;
+    SDL_Color thumb_color = style.thumbColor.value_or(style.borderColor.value_or(SDL_Color{128, 128, 128, 255}));
+    thumb_color.a = 255;
+
+    const SDL_Rect previous_clip = [&]() {
+        SDL_Rect r{0, 0, 0, 0};
+        if (SDL_RenderClipEnabled(renderer)) {
+            SDL_GetRenderClipRect(renderer, &r);
+        }
+        return r;
+    }();
+    const bool had_clip = SDL_RenderClipEnabled(renderer);
+
+    SDL_Rect clip = track;
+    SDL_SetRenderClipRect(renderer, &clip);
+    SetDrawColor(renderer, track_color);
+    RenderFillRect(renderer, track);
+    SetDrawColor(renderer, thumb_color);
+    RenderFillRect(renderer, thumb);
+    SDL_SetRenderClipRect(renderer, had_clip ? &previous_clip : nullptr);
+}
+
+bool TextArea::handleScrollbarMouseDown(const SDL_Event& e) {
+    if (!isScrollbarVisible()) {
+        return false;
+    }
+    const SDL_Rect track = getScrollbarTrackRect();
+    const auto abs_pos = getAbsolutePosition();
+    const int x = static_cast<int>(e.button.x) - abs_pos.x;
+    const int y = static_cast<int>(e.button.y) - abs_pos.y;
+    if (x < track.x || x >= track.x + track.w || y < track.y || y >= track.y + track.h) {
         return false;
     }
 
-    // Base owns hover/press state (position from the event).
-    GUIElement::handleSelf(e);
+    ensureLayout();
+    auto font = effectiveFont();
+    if (!font) {
+        return false;
+    }
+    const int line_height = TTF_GetFontHeight(font.get());
+    const int range = scrollRangeForLayout(line_height);
+    const SDL_Rect thumb = getScrollbarThumbRect();
+
+    m_scrollbar_dragging = true;
+    m_scrollbar_drag_start_y = static_cast<int>(e.button.y);
+    if (y >= thumb.y && y < thumb.y + thumb.h) {
+        m_scrollbar_drag_start_offset = std::clamp(-m_scroll_offset_y, 0, range);
+    } else {
+        const int travel = std::max(0, track.h - thumb.h);
+        int target = 0;
+        if (travel > 0 && range > 0) {
+            const int pos = std::clamp(y - track.y - thumb.h / 2, 0, travel);
+            target = static_cast<int>((static_cast<int64_t>(pos) * range + travel / 2) / travel);
+        }
+        setScrollOffset(target);
+        m_scrollbar_drag_start_offset = -m_scroll_offset_y;
+    }
+    captureMouse(true);
+    return true;
+}
+
+int TextArea::scrollOffsetFromThumbY(int mouseY) const {
+    const SDL_Rect track = getScrollbarTrackRect();
+    const SDL_Rect thumb = getScrollbarThumbRect();
+    const int travel = std::max(0, track.h - thumb.h);
+    if (travel <= 0) {
+        return m_scrollbar_drag_start_offset;
+    }
+    auto* self = const_cast<TextArea*>(this);
+    auto font = self->effectiveFont();
+    const int line_height = font ? TTF_GetFontHeight(font.get()) : 1;
+    const int range = self->scrollRangeForLayout(line_height);
+    const int delta = mouseY - m_scrollbar_drag_start_y;
+    const int offset = m_scrollbar_drag_start_offset +
+                       static_cast<int>((static_cast<int64_t>(delta) * range) / travel);
+    return std::clamp(offset, 0, range);
+}
+
+bool TextArea::handleSelf(const SDL_Event& e) {
+    if (!m_enabled || !m_visible) {
+        return false;
+    }
+
+    const bool locked = m_locked;
+    if (locked) {
+        // Read-only areas still track pointer position for wheel scrolling,
+        // but never update base hover/press state (locked hover stays false).
+        if (e.type == SDL_EVENT_MOUSE_MOTION) {
+            m_locked_hovered = contains(static_cast<int>(e.motion.x), static_cast<int>(e.motion.y));
+        } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+            m_locked_hovered = contains(static_cast<int>(e.button.x), static_cast<int>(e.button.y));
+        }
+    } else {
+        // Base owns hover/press state (position from the event).
+        GUIElement::handleSelf(e);
+    }
+
+    // Custom scrollbar: thumb drag or track click.
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT &&
+        handleScrollbarMouseDown(e)) {
+        return true;
+    }
 
     // LMB down - focus + cursor placement + start drag selection.
     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT &&
         contains(e.button.x, e.button.y)) {
         m_manager.requestFocus(this);
-        resetCursorBlink();
+        if (!locked) {
+            resetCursorBlink();
+        }
 
-        auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+        ensureLayout();
+        auto font = effectiveFont();
         if (font) {
-            if (m_needs_texture_update) {
-                recalculateLines();
-                refreshTextures();
-                m_needs_texture_update = false;
-            }
             auto abs_pos = getAbsolutePosition();
             int line_height = TTF_GetFontHeight(font.get());
-            int click_y = static_cast<int>(e.button.y) - abs_pos.y - 2 + m_scroll_offset_y;
-            int click_x = static_cast<int>(e.button.x) - abs_pos.x - 2 - m_text_offset_x;
+            int click_y = static_cast<int>(e.button.y) - abs_pos.y - kTextPadding + m_scroll_offset_y;
+            int click_x = static_cast<int>(e.button.x) - abs_pos.x - kTextPadding - m_text_offset_x;
 
             size_t row = static_cast<size_t>(std::max(0, click_y / line_height));
             row = std::min(row, m_lines.size() - 1);
@@ -253,17 +550,19 @@ bool TextArea::handleSelf(const SDL_Event& e) {
     }
 
     if (e.type == SDL_EVENT_MOUSE_WHEEL) {
-        if (m_isHovered) {
-            auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+        const bool over = locked ? m_locked_hovered : m_isHovered;
+        if (over) {
+            ensureLayout();
+            auto font = effectiveFont();
             if (font) {
                 int line_height = TTF_GetFontHeight(font.get());
-                m_scroll_offset_y += static_cast<int>(e.wheel.y) * line_height;
-
-                int max_scroll = static_cast<int>(m_lines.size() * static_cast<size_t>(line_height)) - m_height;
-                max_scroll = std::max(max_scroll, 0);
-
-                m_scroll_offset_y = std::clamp(m_scroll_offset_y, -max_scroll, 0);
-                markDirty();
+                int range = scrollRangeForLayout(line_height);
+                int offset = -m_scroll_offset_y - static_cast<int>(e.wheel.y) * line_height;
+                offset = std::clamp(offset, 0, range);
+                if (-offset != m_scroll_offset_y) {
+                    m_scroll_offset_y = -offset;
+                    markDirty();
+                }
             }
             return true;
         }
@@ -277,36 +576,30 @@ bool TextArea::handleSelf(const SDL_Event& e) {
     bool eventHandled = false;
 
     if (e.type == SDL_EVENT_TEXT_INPUT) {
+        if (locked) {
+            return false;
+        }
         handleTextInputWithSelection(e.text.text);
         eventHandled = true;
     } else if (e.type == SDL_EVENT_KEY_DOWN) {
+        ensureLayout();
         bool shiftPressed = (e.key.mod & SDL_KMOD_SHIFT) != 0;
         bool ctrlPressed = (e.key.mod & SDL_KMOD_CTRL) != 0;
 
-        if (ctrlPressed && (e.key.key == SDLK_C || e.key.key == SDLK_V || e.key.key == SDLK_X ||
-                            e.key.key == SDLK_A)) {
-            switch (e.key.key) {
-                case SDLK_C:
-                    eventHandled = handleClipboardCopy();
-                    break;
-                case SDLK_V:
-                    eventHandled = handleClipboardPaste();
-                    break;
-                case SDLK_X:
-                    eventHandled = handleClipboardCut();
-                    break;
-                case SDLK_A:
-                    selectAll();
-                    eventHandled = true;
-                    break;
-                default:
-                    break;
-            }
-        } else if (e.key.key == SDLK_BACKSPACE) {
+        if (ctrlPressed && e.key.key == SDLK_C) {
+            eventHandled = handleClipboardCopy();
+        } else if (ctrlPressed && e.key.key == SDLK_A) {
+            selectAll();
+            eventHandled = true;
+        } else if (!locked && ctrlPressed && e.key.key == SDLK_V) {
+            eventHandled = handleClipboardPaste();
+        } else if (!locked && ctrlPressed && e.key.key == SDLK_X) {
+            eventHandled = handleClipboardCut();
+        } else if (!locked && e.key.key == SDLK_BACKSPACE) {
             eventHandled = handleBackspaceWithSelection();
-        } else if (e.key.key == SDLK_DELETE) {
+        } else if (!locked && e.key.key == SDLK_DELETE) {
             eventHandled = handleDeleteWithSelection();
-        } else if (e.key.key == SDLK_RETURN) {
+        } else if (!locked && e.key.key == SDLK_RETURN) {
             handleTextInputWithSelection("\n");
             eventHandled = true;
         } else if (e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT) {
@@ -381,7 +674,7 @@ bool TextArea::handleSelf(const SDL_Event& e) {
             markDirty();
             eventHandled = true;
         } else if (e.key.key == SDLK_PAGEUP || e.key.key == SDLK_PAGEDOWN) {
-            auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+            auto font = effectiveFont();
             if (font) {
                 int line_height = TTF_GetFontHeight(font.get());
                 int visible_lines = std::max(1, m_height / line_height);
@@ -411,17 +704,16 @@ bool TextArea::handleSelf(const SDL_Event& e) {
                     clearSelection();
                 }
                 m_cursorPos = new_pos;
-
-                int max_scroll = static_cast<int>(m_lines.size()) * line_height - m_height;
-                max_scroll = std::max(max_scroll, 0);
-                m_scroll_offset_y = std::clamp(m_scroll_offset_y, -max_scroll, 0);
+                clampScroll();
                 updateTextOffset();
                 markDirty();
             }
             eventHandled = true;
         }
         if (eventHandled) {
-            resetCursorBlink();
+            if (!locked) {
+                resetCursorBlink();
+            }
             markDirty();
         }
     }
@@ -430,23 +722,24 @@ bool TextArea::handleSelf(const SDL_Event& e) {
 }
 
 bool TextArea::onDragMove(int x, int y) {
+    if (m_scrollbar_dragging) {
+        setScrollOffset(scrollOffsetFromThumbY(y));
+        return true;
+    }
+
     if (!m_isDragging || !hasKeyboardFocus()) {
         return false;
     }
 
-    auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+    ensureLayout();
+    auto font = effectiveFont();
     if (!font) {
         return false;
     }
-    if (m_needs_texture_update) {
-        recalculateLines();
-        refreshTextures();
-        m_needs_texture_update = false;
-    }
     auto abs_pos = getAbsolutePosition();
     int line_height = TTF_GetFontHeight(font.get());
-    int mouse_y = y - abs_pos.y - 2 + m_scroll_offset_y;
-    int mouse_x = x - abs_pos.x - 2 - m_text_offset_x;
+    int mouse_y = y - abs_pos.y - kTextPadding + m_scroll_offset_y;
+    int mouse_x = x - abs_pos.x - kTextPadding - m_text_offset_x;
 
     size_t row = static_cast<size_t>(std::max(0, mouse_y / line_height));
     row = std::min(row, m_lines.size() - 1);
@@ -457,7 +750,9 @@ bool TextArea::onDragMove(int x, int y) {
 
     setSelection(m_dragStartPos, m_cursorPos);
     updateTextOffset();
-    resetCursorBlink();
+    if (!m_locked) {
+        resetCursorBlink();
+    }
     markDirty();
     return true;
 }
@@ -467,15 +762,10 @@ void TextArea::renderOverlay(SDL_Renderer* renderer) {
         return;
     }
 
-    auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+    ensureLayout();
+    auto font = effectiveFont();
     if (!font) {
         return;
-    }
-
-    if (m_needs_texture_update) {
-        recalculateLines();
-        refreshTextures();
-        m_needs_texture_update = false;
     }
 
     int line_height = TTF_GetFontHeight(font.get());
@@ -483,7 +773,8 @@ void TextArea::renderOverlay(SDL_Renderer* renderer) {
 
     // Clip do własnego pola ZAWĘŻONY o clip przodków (ScrollArea/WorldView) —
     // inaczej kursor/selekcja wystaje poza viewport.
-    SDL_Rect own_clip = {abs_pos.x + 2, abs_pos.y + 2, m_width - 4, m_height - 4};
+    SDL_Rect own_clip = {abs_pos.x + kTextPadding, abs_pos.y + kTextPadding,
+                         contentWidth(), std::max(0, m_height - 2 * kTextPadding)};
     SDL_Rect clip_rect = own_clip;
     if (SDL_RenderClipEnabled(renderer)) {
         SDL_Rect parent_clip;
@@ -535,6 +826,12 @@ void TextArea::renderOverlay(SDL_Renderer* renderer) {
             SetDrawColor(renderer, constants::kSelectionColor);
             RenderFillRect(renderer, selection_rect);
         }
+    }
+
+    // Read-only areas never draw a caret, only the selection highlight.
+    if (m_locked) {
+        SDL_SetRenderClipRect(renderer, nullptr);
+        return;
     }
 
     // Draw cursor
@@ -601,12 +898,12 @@ void TextArea::recalculateLines() {
         return;
     }
 
-    auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+    auto font = effectiveFont();
     if (!font) {
         m_lines = std::move(paragraphs);
         return;
     }
-    int avail = m_width - 4; // 4px padding (kept from previous implementation)
+    int avail = contentWidth();
     if (avail <= 0) {
         m_lines = std::move(paragraphs);
         return;
@@ -742,7 +1039,7 @@ void TextArea::recalculateLines() {
 void TextArea::refreshTextures() {
     m_line_textures.clear();
     m_line_textures.reserve(m_lines.size());
-    auto font = m_manager.getFontManager().loadFont(m_font_path, m_font_size);
+    auto font = effectiveFont();
     if (!font) {
         return;
     }
@@ -763,6 +1060,34 @@ ComponentType TextArea::getComponentTypeId() const {
     return ComponentType::TextArea;
 }
 
+bool TextArea::hasContextMenu() const {
+    return m_contextMenuEnabled;
+}
+
+bool TextArea::requestContextMenu(int x, int y) {
+    if (!m_contextMenuEnabled) {
+        return false;
+    }
+    if (!m_locked) {
+        return TextEditable::requestContextMenu(x, y);
+    }
+
+    // Read-only menu: Copy / Select All only (no Cut/Paste).
+    TextArea* self = this;
+    GUIManager& mgr = m_manager;
+    std::vector<ContextMenuItem> items;
+    items.emplace_back("Copy", [self, &mgr]() {
+        if (mgr.isElementAlive(self)) self->copyToClipboard();
+    }, hasSelection());
+    items.emplace_back(true);
+    items.emplace_back("Select All", [self, &mgr]() {
+        if (mgr.isElementAlive(self)) self->selectAll();
+    }, !m_text.empty());
+    mgr.showContextMenu(items, static_cast<float>(x), static_cast<float>(y));
+    return true;
+}
+
 void TextArea::onMouseCaptureLost() {
     m_isDragging = false;
+    m_scrollbar_dragging = false;
 }

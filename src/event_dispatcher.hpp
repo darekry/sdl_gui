@@ -37,6 +37,10 @@ struct PointerCapture {
 class EventDispatcher {
 public:
     explicit EventDispatcher(GUIManager& manager) : m_manager(manager) {}
+    ~EventDispatcher();
+
+    EventDispatcher(const EventDispatcher&) = delete;
+    EventDispatcher& operator=(const EventDispatcher&) = delete;
 
     bool dispatch(const SDL_Event& event);
 
@@ -53,8 +57,23 @@ public:
     void releaseIfOwner(GUIElement* owner);
     [[nodiscard]] GUIElement* captureOwner() const;
     [[nodiscard]] const PointerCapture& pointerCapture() const { return m_capture; }
+    [[nodiscard]] bool pointerDragActive() const;
 
 private:
+    bool dispatchPointerBubbling(const SDL_Event& event, int x, int y,
+                                 GUIElement* modal = nullptr);
+    void updateHoverCallbacks(int x, int y, GUIElement* modal = nullptr);
+    void updateCursorShapeForPosition(int x, int y);
+    void applySystemCursor(CursorShape shape);
+    bool startPointerDrag(GUIElement* owner, const PointerEvent& base, int x, int y);
+    void cancelPointerDrag();
+    bool finishPointerDrag(GUIElement* owner, const PointerEvent& event);
+    [[nodiscard]] GUIElement* findDragTarget(int x, int y, GUIElement* modal = nullptr) const;
+
     GUIManager& m_manager;
     PointerCapture m_capture;
+    ElementHandle m_pointerDragOwner;
+    PointerEvent m_lastDragEvent;
+    CursorShape m_appliedCursorShape = CursorShape::Default;
+    SDL_Cursor* m_systemCursor = nullptr;
 };

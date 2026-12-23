@@ -18,6 +18,12 @@ public:
     // This replaces the manual "Button + Label child" pattern from examples.
     void setText(std::string_view text);
     [[nodiscard]] std::string getText() const;
+
+    // Programmatic click (Enter default role, Esc cancel role): fires onClick
+    // once only when enabled and effectively visible; clears stale press state.
+    // Returns true when the button was eligible and the click was delivered.
+    bool performClick();
+    bool click() { return performClick(); }
     
     // Overridden methods
     bool handleSelf(const SDL_Event& e) override;

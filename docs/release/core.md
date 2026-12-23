@@ -135,6 +135,35 @@ z draw-hookiem renderuje się direct do lokalnego targetu (`{0,0,w,h}`,
 clip przodków w lokalnych współrzędnych, rotacja ignorowana, brak cache).
 Hooki to podstawa `CustomControl` — patrz [widgets/CustomControl.md](widgets/CustomControl.md).
 
+### Modalność, overlaye i role dialogowe
+
+```cpp
+virtual bool isOverlay() const;   // warstwa renderowania (menu, dialogi, edytor siatki)
+virtual bool isModal() const;     // blokuje interakcję poza swoim poddrzewem
+enum class DialogButtonRole : uint8_t { None = 0, Default, Cancel };
+void setDialogButtonRole(DialogButtonRole role);
+DialogButtonRole getDialogButtonRole() const;
+```
+
+- `isOverlay()` decyduje wyłącznie o warstwie rysowania: overlaye są rysowane
+  w osobnym przebiegu `renderOverlay` nad zwykłymi elementami. Domyślnie
+  `true` tylko dla `ContextMenu`; `ModalDialog` nadpisuje na zawsze `true`.
+- `isModal()` to osobna cecha interakcji: domyślnie `false`; `ModalDialog`
+  zwraca `true` tylko gdy jest otwarty, widoczny i nie jest oznaczony do
+  usunięcia. Menu, `ContextMenu` i edytor `StringGrid` są overlayami, ale nie
+  modalne.
+- `DialogButtonRole` (`Default`/`Cancel`) jest konsumowana przez
+  `ModalDialog::handleModalKey()`: Enter/KP_ENTER aktywuje przycisk `Default`
+  przez `Button::performClick()` (albo `onConfirm()` gdy brak), Esc aktywuje
+  przycisk `Cancel` (albo `onCancel()`). Role można nadawać dowolnemu
+  elementowi, ale aktywacja dotyczy przycisków.
+- `Button::performClick()` (alias `click()`) programowo odpala `onClick`
+  dokładnie raz, tylko gdy przycisk jest włączony, efektywnie widoczny,
+  nieskasowany i nie ma wyłączonego/znaczącego do usunięcia przodka; zwraca
+  `true` gdy klik dostarczono.
+- Szczegóły blokady tła, focus trapu, zapisu/przywracania fokusu i scrimu:
+  [composites.md](composites.md#modaldialog).
+
 ### Widoczność i enabled
 
 ```cpp
@@ -154,6 +183,7 @@ void setAnchor(const Anchor& anchor);
 const Anchor& getAnchor() const;
 bool hasAnchor() const;
 void updateLayout(int parentWidth, int parentHeight);   // własny rect + layoutChildren()
+void invalidateLayout();   // oznacza poddrzewo do automatycznego relayoutu (flush w update/render)
 virtual void layoutChildren();   // aranżacja dzieci (LayoutPass)
 void setLayoutManager(std::unique_ptr<ILayoutManager> manager);   // null = AnchorLayout
 void setDock(Dock dock);   // Top/Bottom/Left/Right/Fill/None (dane dla DockLayout)
@@ -169,6 +199,14 @@ a anchor dzieci dokowanych jest ignorowany. Kontener instaluje layout
 przez `setLayoutManager(std::make_unique<DockLayout>(spacing, padL, padT,
 padR, padB))`; parser layoutu czyta `dock="top|bottom|left|right|fill"`
 per węzeł i `layout="dock"` na kontenerze.
+
+**Automatyczny relayout**: zmiany widoczności, rozmiaru, kotwicy (`setAnchor`),
+dokowania (`setDock`), menedżera layoutu lub dzieci (`addChild`,
+`clearChildren`) wołają `invalidateLayout()`; dirty propaguje się do przodków,
+a top-level trafia do kolejki `GUIManager`. `GUIManager::update()` i `render()`
+wykonują `flushLayout()` (ograniczony liczbą przebiegów, re-entrancy safe),
+a `relayoutNow()` wymusza natychmiastowy przebieg po wszystkich top-levelach.
+Szczegóły i przykład: [layouts.md](layouts.md).
 
 ### Opacity i fade
 
@@ -234,8 +272,13 @@ virtual void onFocusLost();
 ```
 
 Element z fokusem rysuje obwódkę fokusu; `Tab`/`Shift+Tab` przesuwa fokus
-między elementami (patrz `GUIManager`). `onFocusGained`/`onFocusLost` to hooki
-do własnych reakcji (np. odświeżenie).
+między elementami (patrz `GUIManager`). Gdy aktywny jest modal, Tab/Shift+Tab
+cykl tylko wewnątrz jego poddrzewa (focus trap), a fokus spoza modala jest
+ściągany z powrotem. Aktywacja modala zapisuje poprzedni fokus i przenosi go
+na pierwszy fokusowalny element dialogu (albo sam dialog); zamknięcie,
+ukrycie, odłączenie lub zniszczenie modala przywraca zapisany fokus
+(warstwowo dla zagnieżdżonych dialogów). `onFocusGained`/`onFocusLost` to
+hooki do własnych reakcji (np. odświeżenie).
 
 ### Cykl życia — usuwanie
 
@@ -317,7 +360,16 @@ void captureMouse(GUIElement* element, bool moveOutside, bool autoReleaseOnUp = 
 void releaseMouse();
 GUIElement* getMouseCapture() const;
 GUIElement* getActiveOverlay() const;   // najwyższy widoczny overlay albo nullptr
+GUIElement* getActiveModal() const;     // najwyższy widoczny, nieskasowany modal (isModal()) albo nullptr
 ```
+
+`getActiveModal()` wybiera tylko top-levelowe overlaye z `isModal() == true`.
+Aktywny modal (najwyższy, gdy jest kilka) blokuje zdarzenia poza swoim
+poddrzewem: klawiatura, skróty menu, gesty menu kontekstowego, przyciski/ruch/
+kółko myszy, hover i kształt kursora tła; capture poza modalem jest zwalniany,
+a stan hover tła czyszczony bez callbacków wskaźnika. Zdarzenia w poddrzewie
+modala działają normalnie. Klawisze fokusa spoza modala są kierowane do
+modala (dzieci mają pierwszeństwo, potem `handleModalKey()`).
 
 `captureMouse` przydaje się w widgetach przeciąganych (np. suwaki, rozdzielacze
 panelów) — mysz może wyjechać poza obszar elementu, a element nadal dostaje
@@ -325,6 +377,63 @@ zdarzenia (`moveOutside` utrzymuje `onDragMove` poza bounds; patrz
 [patterns.md](patterns.md#9-zdarzenia-hover-i-fokus-dispatcher)). Widgety
 powinny brać fokus przez `requestFocus` (polityka); `setKeyboardFocus`
 zostało dla niskopoziomowych ścieżek (gesty menu, testy).
+
+### Callbacki wskaźnika, gesty przeciągania i kształt kursora
+
+```cpp
+enum class PointerButton : uint8_t { None = 0, Left, Middle, Right, Other };
+enum class CursorShape : uint8_t {
+    Default = 0, Pointer, Text, Move, ResizeHorizontal, ResizeVertical, Crosshair, Wait
+};
+
+struct PointerEvent {
+    int windowX = 0, windowY = 0;       // współrzędne okna
+    int localX = 0, localY = 0;         // względem odbierającego elementu (per odbiorca)
+    PointerButton button = PointerButton::None;
+    int clickCount = 0;
+    uint32_t modifiers = 0;             // bity SDL_Keymod
+    float wheelX = 0.0f, wheelY = 0.0f; // tylko dla zdarzeń kółka, inaczej 0
+};
+PointerButton pointerButtonFromSDL(Uint8 button);
+Uint8 pointerButtonToSDL(PointerButton button);
+```
+
+`GUIElement` udostępnia callbacki `PointerCallback = std::function<bool(GUIElement*, const PointerEvent&)>`:
+
+```cpp
+void setOnPointerDown(PointerCallback cb);   void setOnPointerUp(PointerCallback cb);
+void setOnPointerMove(PointerCallback cb);   void setOnWheel(PointerCallback cb);
+void setOnHoverEnter(PointerCallback cb);    void setOnHoverLeave(PointerCallback cb);
+void setOnDragStart(PointerCallback cb);     void setOnDragMove(PointerCallback cb);
+void setOnDragEnd(PointerCallback cb);
+
+const PointerCallback& getOnPointerDown() const;   // analogiczne getOnPointerUp/Move/Wheel/
+const PointerCallback& getOnHoverEnter() const;    // HoverEnter/HoverLeave/DragStart/DragMove/DragEnd
+bool hasOnPointerDown() const;   // analogiczne hasOnPointerUp/Move/Wheel/HoverEnter/HoverLeave/Drag*
+bool hasAnyDragCallback() const;   // start || move || end
+bool hasPointerCallbacks() const;   // dowolny z powyższych
+```
+
+- **Bąbelkowanie**: bez aktywnego przechwycenia myszy callbacki `onPointerDown`/
+  `Up`/`Move`/`onWheel` idą od najgłębszego trafionego elementu do przodków;
+  biorą udział tylko elementy efektywnie widoczne i włączone (cały łańcuch
+  przodków), niezaznaczone do usunięcia i zawierające punkt. `true` konsumuje
+  zdarzenie i pomija dalsze bąbelkowanie oraz legacy `handleEvent()`.
+- **Hover**: `onHoverEnter`/`onHoverLeave` to notyfikacje (wynik ignorowany),
+  wywoływane przy zmianie stanu wskazania kursorem (wyjścia przed wejściami,
+  najgłębsze pierwsze); `PointerEvent` ma wtedy pozycję i modyfikatory.
+- **Drag**: LMB-down na elemencie z dowolnym callbackiem drag rozpoczyna gest
+  (`onDragStart`) i przechwytuje mysz (`moveOutside = true`,
+  `autoReleaseOnUp = true`). Ruchy wołają `onDragMove` także poza obszarem,
+  LMB-up kończy gest `onDragEnd`; utrata/przejęcie capture anuluje gest. Przy
+  aktywnym capture zdarzenia myszy trafiają bezpośrednio do właściciela, a
+  legacy wirtualne `onDragMove(x, y)` nadal jest wołane.
+- **Kształt kursora**: `setCursorShape(CursorShape)`/`getCursorShape()` na
+  elemencie; wygrywa najgłębszy nie-`Default` kształt w łańcuchu hoverowanych,
+  włączonych elementów. `GUIManager::getHoveredCursorShape()` zwraca ostatnio
+  rozwiązany kształt, a `getCursorShapeAt(x, y)` liczy go dla punktu.
+  Systemowy kursor jest ustawiany przy ruchu myszy, chyba że widoczny overlay
+  `Cursor` (nie-systemowy) przejął fizyczny kursor.
 
 ### ElementRef — bezpieczne odniesienia
 
@@ -353,8 +462,12 @@ patrz [patterns.md](patterns.md#3-komunikacja-między-widgetami-callbacki-i-elem
 void setTheme(Theme theme);   Theme& getTheme();
 // Viewport wstrzykiwany w konstruktorze: GUIManager(renderer, Viewport{w, h})
 void handleResize(int width, int height);   // po SDL_EVENT_WINDOW_RESIZED
+void flushLayout();    // uruchamia oczekujące passy layoutu dla brudnych top-leveli
+void relayoutNow();    // wymusza natychmiastowy layout wszystkich top-leveli
 void setResizeCallback(ResizeCallback callback);   // std::function<void(int, int)>
 void getWindowSize(int& width, int& height) const;
+CursorShape getHoveredCursorShape() const;          // ostatnio rozwiązany kształt kursora
+CursorShape getCursorShapeAt(int x, int y) const;   // kształt dla punktu okna
 void showTooltip(GUIElement* target, const std::string& text);
 void hideTooltip();
 GUIElement* getActiveTooltip() const;               // aktywny tooltip (panel) albo nullptr
@@ -382,6 +495,11 @@ bool isElementAlive(GUIElement* element) const;
 | `Orientation` | `enum class Orientation { Horizontal, Vertical }` | Dla suwaków, pasków postępu itd. |
 | `Anchor` | Struktura `{HAnchor h, VAnchor v, int left/top/right/bottom}` + presety | Responsywny layout — pełny opis w [resources.md](resources.md) |
 | `Dock` | `enum class Dock { None, Top, Bottom, Left, Right, Fill }` | Dokowanie do krawędzi kontenera z `DockLayout` |
+| `PointerEvent` | Struktura `{windowX/Y, localX/Y, button, clickCount, modifiers, wheelX/Y}` | Zdarzenie w callbackach wskaźnika; `local` liczone per odbiorca |
+| `PointerButton` | `enum class PointerButton : uint8_t { None, Left, Middle, Right, Other }` | Przycisk w `PointerEvent`; konwersje `pointerButtonFromSDL`/`pointerButtonToSDL` |
+| `CursorShape` | `enum class CursorShape : uint8_t { Default, Pointer, Text, Move, ResizeHorizontal, ResizeVertical, Crosshair, Wait }` | Kształt kursora hoverowanego elementu |
+| `DialogButtonRole` | `enum class DialogButtonRole : uint8_t { None, Default, Cancel }` | Rola przycisku dla Enter/Esc w `ModalDialog` |
+| `ViewTransform` | Struktura `{float scale, offsetX, offsetY}` + `worldToScreen`/`screenToWorld`/`compose`/`inverted` | Transformacja świata/widoku (`screen = world * scale + offset`); wspólna dla `WorldView` i `Canvas2D` — patrz [resources.md](resources.md) i [widgets/Canvas2D.md](widgets/Canvas2D.md) |
 
 ### Theme i ThemePresets
 

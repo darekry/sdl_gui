@@ -27,15 +27,16 @@ SDL GUI to lekka biblioteka GUI oparta na SDL3. Cel: ułatwić tworzenie narzęd
 
 | Warstwa | Elementy |
 |---------|----------|
-| **Core** | GUIManager (kontekst, renderowanie), GUIElement (hierarchia + cache tekstur), TextEditable (selekcja, clipboard) |
-| **Widgety (27)** | Panel, Button, Label, Checkbox, RadioButton, RadioGroup, Slider, RangeSlider, StringGrid, ListView, TextInput, TextArea, ComboBox, TabControl, AnimatedImage, Image, Canvas, ContextMenu, MenuBar, MenuList, CustomControl, Cursor, ArcContainer, ProgressBar, ScrollArea, WorldView, ShaderPanel |
-| **Composite** | ModalDialog (baza), DialogBox, MessageBox, FileDialog, ColorDialog, FormDialog (`src/composite/`) |
+| **Core** | GUIManager (kontekst, renderowanie, focus/modalność, kolejka relayoutu), GUIElement (hierarchia + cache tekstur, callbacki wskaźnika, role dialogowe), TextEditable (selekcja, clipboard) |
+| **Widgety (28)** | Panel, Button, Label, Checkbox, RadioButton, RadioGroup, Slider, RangeSlider, StringGrid, ListView, TextInput, TextArea, ComboBox, TabControl, AnimatedImage, Image, Canvas, Canvas2D, ContextMenu, MenuBar, MenuList, CustomControl, Cursor, ArcContainer, ProgressBar, ScrollArea, WorldView, ShaderPanel |
+| **Composite** | ModalDialog (baza), DialogBox, MessageBox, FileDialog, ColorDialog, FormDialog, ListDialog/ChoiceDialog (`src/composite/`) |
 | **Editor** | EditorWindow, EditorState, PreviewWindow, LayoutImporter, LayoutExporter (`src/editor/`) |
 | **Ekrany/okna** | ScreenManager (gry), WindowManager (wiele okien systemowych) |
 | **Zasoby** | TextureManager, FontManager, TimerManager, AnimationManager |
 | **Parsery** | JsonParser, SGMLParser, LayoutParser — definicja GUI z JSON/XML |
 | **Style** | Style + Theme — tablica `[ComponentType][stan]` (`array<optional<Style>, 4>`) per typ per stan (Normal/Hovered/Pressed/Disabled); internowany `StyleRegistry` per GUIManager (base/composed/delta, GC w `cleanup()`, monotoniczny epoch motywu) — element trzyma tylko 4-bajtowy `StyleDeltaId`, hot path przez `getComposedStyleRef()` (ref ważny do GC/zmiany motywu) |
-| **Layout** | Viewport (NonZero w ctorze GUIManagera) + Anchor (`HAnchor`/`VAnchor` enum + marginesy px) + Dock (`Dock` enum) + LayoutPass Measure/Arrange (`ILayoutManager`: `AnchorLayout` domyślny, `StackLayout`, `DockLayout`; `layoutChildren()` per widget) |
+| **Layout** | Viewport (NonZero w ctorze GUIManagera) + Anchor (`HAnchor`/`VAnchor` enum + marginesy px) + Dock (`Dock` enum) + LayoutPass Measure/Arrange (`ILayoutManager`: `AnchorLayout` domyślny, `StackLayout`, `DockLayout`; `layoutChildren()` per widget) + automatyczny relayout (`invalidateLayout()`/`flushLayout()` w `update()`/`render()`, `relayoutNow()` tylko jawnie) |
+| **Interakcja** | EventDispatcher (bubbling pointer callbacks `onPointer*`/`onWheel`/`onHover*`/`onDrag*` z auto-capture, legacy `handleEvent`), `CursorShape`, `DialogButtonRole` (Default/Cancel + `Button::performClick()`), modalność `isOverlay` vs `isModal` (blokada tła, focus trap, zapis/przywracanie fokusu, scrim), `ViewTransform` (`world = screen / zoom` dla `WorldView`/`Canvas2D`) |
 
 ### Źródła
 
@@ -43,8 +44,8 @@ SDL GUI to lekka biblioteka GUI oparta na SDL3. Cel: ułatwić tworzenie narzęd
 src/           — implementacja (C++23, moduły)
 src/composite/ — gotowe dialogi
 src/editor/    — edytor wizualny GUI
-examples/      — 70 przykładów (00–69); examples/c/ — 16 przykładów C
-tests/         — 55 binarek testowych w runnerze (Catch2; + pomocniczy test_zz_bisect.cpp)
+examples/      — 73 przykłady (00–72); examples/c/ — 17 przykładów C
+tests/         — 61 binarek testowych w runnerze (Catch2; w tym pomocniczy test_zz_bisect.cpp)
 docs/          — release/ (kanon end-user → dist/docs/), refactor_plan.md, archive/ (nieaktualne)
 skills/sdl-gui/ — skill agenta (SKILL.md + references/); `./nob release` kopiuje do dist/skills/
 lib/           — Catch2 amalgamated, tinyxml2
@@ -274,16 +275,16 @@ Zasoby muszą być dostępne przez `pkg-config sdl3 sdl3-image sdl3-ttf`. `PKG_C
 - **Framework**: Catch2 (amalgamated: `lib/catch_amalgamated.hpp`)
 - **Helper**: `tests/test_helper.hpp/cpp` — headless SDL init (okno tworzone jako `SDL_WINDOW_HIDDEN`), `createMouseEvent()`, `createKeyboardEvent()`
 - **Uruchamianie**: `./nob test` uruchamia binarki testowe **równolegle** (dynamiczna kolejka, domyślnie `min(16, nprocs)` zadań; `NOB_TEST_JOBS=<n>` zmienia limit). Output każdego testu trafia do `output/test_logs/<nazwa>.log` — przy porażce wypisywany jest ogon logu. Okna SDL w testach są ukrywane przez zmienną `SDL_GUI_HIDDEN=1` (ustawianą przez runnera; respektują ją `SDLApp`, `Window` i `WindowManager`).
-- **Widgety testowane (24)**: Button, Checkbox, ComboBox, Canvas, ContextMenu, MenuBar, Label, ListView, Panel, RadioButton, RadioGroup, Slider, RangeSlider, StringGrid, TabControl, TextArea, TextInput, AnimatedImage, Cursor, ArcContainer, ProgressBar, ScrollArea, WorldView, ShaderPanel (CPU)
-- **Composite (2)**: ModalDialog, ColorDialog
+- **Widgety testowane (25)**: Button, Checkbox, ComboBox, Canvas, Canvas2D, ContextMenu, MenuBar, Label, ListView, Panel, RadioButton, RadioGroup, Slider, RangeSlider, StringGrid, TabControl, TextArea, TextInput, AnimatedImage, Cursor, ArcContainer, ProgressBar, ScrollArea, WorldView, ShaderPanel (CPU)
+- **Composite (5)**: ModalDialog, ModalCore (modalność/focus/role/scrim), DialogTheme (style/autoSize/wiersze przycisków), ColorDialog, ListDialog
 - **Menedżery (4)**: FontManager, TextureManager, TimerManager, AnimationManager
-- **Systemy (12)**: GUIElement, GUIManager, Theme, StyleRegistry, Easing, UTF8, Anchor (enum H/V + marginesy px, presety, Viewport NonZero, LayoutPass, StackLayout, DockLayout), Style, TextEditable (bazowa klasa przez podklasę testową), RenderCache, RenderPixel (pikselowa walidacja renderowania), Performance
+- **Systemy (14)**: GUIElement, GUIManager, Theme, StyleRegistry, Easing, UTF8, Anchor (enum H/V + marginesy px, presety, Viewport NonZero, LayoutPass, StackLayout, DockLayout), Style, TextEditable (bazowa klasa przez podklasę testową), RenderCache, RenderPixel (pikselowa walidacja renderowania), Performance, PointerEvents (callbacki wskaźnika/drag/kursor), Relayout (inwalidacja + flush)
 - **Layout/helpery/lifetime (3)**: DockLayout (+fixture'y JSON/XML), UI helpers (`ui_helpers`), Lifetime (SlotMap/Handle + WidgetFactory + diff edytora)
 - **Screen/Window (2)**: ScreenManager, WindowManager
 - **Parsery (3)**: JsonParser, SGMLParser, LayoutParser (fixture'y w `tests/data/` — `layout.json`, `layout.xml`, `widgets.json`, `win95_bevel.json/xml`, `bad.*`)
 - **C API (1)**: test_sdl_gui_c_api (Phase 0+1+2+3; + pixel test renderowania kursora — pozycja myszy ze syntetycznego motion eventu, bez warpowania wskaźnika)
 
-Testy integracyjne: 70 przykładów (`examples/`, 00–69) + 16 przykładów C (`examples/c/`) do manualnej weryfikacji wizualnej.
+Testy integracyjne: 73 przykłady (`examples/`, 00–72) + 17 przykładów C (`examples/c/`) do manualnej weryfikacji wizualnej.
 
 ## Powtarzalne zadania
 
@@ -338,6 +339,9 @@ Uruchom: `./nob test`
   (>10 wpisów), przenieś najstarsze do osobnego pliku CHANGELOG.md.
   ═══════════════════════════════════════════════════════════════════
 -->
+
+### Dokumentacja game-features (2026-12-23)
+- **Co**: uzupełniono release docs i skill dla funkcji gier/interakcji: nowy `docs/release/widgets/ListDialog.md` (ListDialog/ChoiceDialog), rozbudowane `widgets/WorldView.md` (zoom/kamera, gesty, `ViewTransform`, `Canvas2D` w koordynatach świata) i `widgets/Canvas2D.md` (`ViewTransform`), `composites.md`/`core.md` (modalność `isOverlay` vs `isModal`, focus trap/zapis fokusu, `DialogButtonRole`, `performClick`, scrim, role DialogBox/FormDialog, autoSize), `c_api.md` (nowe symbole: Label/TextArea/StringGrid/ListView metadata+callbacki, Canvas2D, ListDialog, WorldView, pointer/cursor, relayout, role/modalność/scrim), `patterns.md`, wskaźniki w `widgets/README.md`/`index.md`/`resources.md`; skill `SKILL.md` + `references/{rts-game,gui-app}.md` (liczby 73 C++/17 C, automatyczny relayout, modal/pointer/Canvas2D/WorldView/ListDialog). Zaktualizowano liczby w AGENTS.md (28 widgetów, 61 binarek testowych). Zmiany wyłącznie w dokumentacji/skillu — bez uruchamiania builda.
 
 ### StyleRegistry — internowane style, `GUIElement` bez buforów stylów (2026-12-10)
 - **Co**: wdrożony `docs/style_registry_plan.md`. Nowy `src/style_registry.{hpp,cpp}`: per-`GUIManager` rejestr — base (`Theme::getStyle` pre-mergowany z defaultem, przebudowywany przy zmianie epocha), internowane delty lokalnych override'ów (`LocalStyleSet`, refcount + odroczone zwolnienie, GC w `GUIManager::cleanup()`), internowane composed (`(type,state,delta)` z gotowym hashem). `GUIElement` stracił `m_localStyles` + `m_resolvedCache` (~1120 B) na rzecz 4-bajtowego `StyleDeltaId`; settery idą przez COW `editLocalStyle` (impl w `gui.cpp` — `GUIManager` jest niekompletny w `gui.hpp`); `getComposedStyleRef()` to hot path (kontrakt: ref ważny do GC/zmiany motywu), `getComposedStyle()` zostaje kompatybilnie. `buildRenderCacheKey()` używa `composedHash()` zamiast kopiować `Style` i hashować 15 pól; `setState` porównuje referencje. `Theme::epoch()` jest globalnie monotoniczny (nowa wartość także przy copy/move — `setTheme` i mutacja przez `getTheme()` wykrywane niezawodnie).

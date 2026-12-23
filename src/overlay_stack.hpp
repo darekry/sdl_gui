@@ -31,6 +31,9 @@ public:
     /// Topmost (ostatni dodany) widoczny i nieusunięty overlay, albo nullptr.
     [[nodiscard]] GUIElement* topActive() const;
 
+    /// Topmost visible, non-deleting overlay whose isModal() is true, or nullptr.
+    [[nodiscard]] GUIElement* topModal() const;
+
 private:
     std::vector<GUIElement*> m_cached;
     bool m_dirty = true;

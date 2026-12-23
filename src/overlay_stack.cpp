@@ -21,3 +21,13 @@ GUIElement* OverlayStack::topActive() const {
     }
     return nullptr;
 }
+
+GUIElement* OverlayStack::topModal() const {
+    for (auto it = m_cached.rbegin(); it != m_cached.rend(); ++it) {
+        GUIElement* e = *it;
+        if (e && e->isVisible() && !e->isMarkedForDeletion() && e->isModal()) {
+            return e;
+        }
+    }
+    return nullptr;
+}

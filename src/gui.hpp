@@ -46,6 +46,64 @@ struct EventHook {
     [[nodiscard]] bool set() const { return static_cast<bool>(callback); }
 };
 
+// ---------------------------------------------------------------------------
+// Pointer gesture callbacks / cursor shape (Pillar 3).
+// ---------------------------------------------------------------------------
+enum class PointerButton : uint8_t { None = 0, Left, Middle, Right, Other };
+
+// Header-only pointer event value. Window coordinates are relative to the GUI
+// window; local coordinates are relative to the receiving element (recomputed
+// per bubbling recipient). wheelX/wheelY are 0 for non-wheel events.
+struct PointerEvent {
+    int windowX = 0;
+    int windowY = 0;
+    int localX = 0;
+    int localY = 0;
+    PointerButton button = PointerButton::None;
+    int clickCount = 0;
+    uint32_t modifiers = 0;  // SDL_Keymod bits
+    float wheelX = 0.0f;
+    float wheelY = 0.0f;
+};
+
+[[nodiscard]] inline PointerButton pointerButtonFromSDL(Uint8 button) {
+    switch (button) {
+        case SDL_BUTTON_LEFT: return PointerButton::Left;
+        case SDL_BUTTON_MIDDLE: return PointerButton::Middle;
+        case SDL_BUTTON_RIGHT: return PointerButton::Right;
+        case 0: return PointerButton::None;
+        default: return PointerButton::Other;
+    }
+}
+
+[[nodiscard]] inline Uint8 pointerButtonToSDL(PointerButton button) {
+    switch (button) {
+        case PointerButton::Left: return SDL_BUTTON_LEFT;
+        case PointerButton::Middle: return SDL_BUTTON_MIDDLE;
+        case PointerButton::Right: return SDL_BUTTON_RIGHT;
+        case PointerButton::Other: return 0;
+        case PointerButton::None:
+        default: return 0;
+    }
+}
+
+enum class DialogButtonRole : uint8_t {
+    None = 0,
+    Default,
+    Cancel
+};
+
+enum class CursorShape : uint8_t {
+    Default = 0,
+    Pointer,
+    Text,
+    Move,
+    ResizeHorizontal,
+    ResizeVertical,
+    Crosshair,
+    Wait
+};
+
 class GUIElement {
 private:
     std::string tooltip;
@@ -65,6 +123,10 @@ public:
     // validates 0..0xffff; the C++ setter stores any value.
     void setControlId(int id) { m_control_id = id; }
     [[nodiscard]] int getControlId() const { return m_control_id; }
+    // Dialog button role (Default/Cancel): consumed by ModalDialog's Enter/Esc
+    // path. Generic so any dialog button widget can advertise the role.
+    void setDialogButtonRole(DialogButtonRole role) { m_dialogButtonRole = role; }
+    [[nodiscard]] DialogButtonRole getDialogButtonRole() const { return m_dialogButtonRole; }
     // First descendant (DFS, self included) whose id matches. nullptr when
     // none. Search is scoped to this element's subtree.
     [[nodiscard]] GUIElement* findById(std::string_view id) const;
@@ -106,6 +168,14 @@ public:
 
     /** Recompute own rect from parent size, then layoutChildren() (call on resize) */
     void updateLayout(int parentWidth, int parentHeight);
+
+    /**
+     * @brief Mark this subtree for automatic relayout.
+     * Propagates dirty state to ancestors; the top-level is queued in the
+     * GUIManager and laid out on the next flush (update()/render()/flushLayout()).
+     * Safe to call from widgets on text/font/wrap/auto-size changes.
+     */
+    void invalidateLayout();
 
     SDL_Point getAbsolutePosition() const;
     SDL_Point getRelativePosition() const { return {m_x, m_y}; }
@@ -163,9 +233,69 @@ public:
     using OnRightClickCallback = std::function<void(GUIElement*, float x, float y)>;
     void setOnRightClickCallback(OnRightClickCallback callback) { m_onRightClick = std::move(callback); }
     [[nodiscard]] bool hasOnRightClickCallback() const { return static_cast<bool>(m_onRightClick); }
+
+    // === Pointer gesture callbacks (Pillar 3) ===
+    // Callback receives the element and a PointerEvent whose localX/localY are
+    // relative to that element. Returning true consumes the event: further
+    // bubbling to ancestors and the legacy handleEvent() propagation for that
+    // event are skipped. Hover callbacks are notifications (return ignored).
+    using PointerEvent = ::PointerEvent;
+    using PointerButton = ::PointerButton;
+    using CursorShape = ::CursorShape;
+    using PointerEventType = ::PointerEvent;
+    using CursorShapeType = ::CursorShape;
+    using PointerCallback = std::function<bool(GUIElement*, const ::PointerEvent&)>;
+
+    void setOnPointerDown(PointerCallback callback);
+    void setOnPointerUp(PointerCallback callback);
+    void setOnPointerMove(PointerCallback callback);
+    void setOnWheel(PointerCallback callback);
+    void setOnHoverEnter(PointerCallback callback);
+    void setOnHoverLeave(PointerCallback callback);
+    void setOnDragStart(PointerCallback callback);
+    void setOnDragMove(PointerCallback callback);
+    void setOnDragEnd(PointerCallback callback);
+
+    [[nodiscard]] const PointerCallback& getOnPointerDown() const;
+    [[nodiscard]] const PointerCallback& getOnPointerUp() const;
+    [[nodiscard]] const PointerCallback& getOnPointerMove() const;
+    [[nodiscard]] const PointerCallback& getOnWheel() const;
+    [[nodiscard]] const PointerCallback& getOnHoverEnter() const;
+    [[nodiscard]] const PointerCallback& getOnHoverLeave() const;
+    [[nodiscard]] const PointerCallback& getOnDragStart() const;
+    [[nodiscard]] const PointerCallback& getOnDragMove() const;
+    [[nodiscard]] const PointerCallback& getOnDragEnd() const;
+
+    [[nodiscard]] bool hasOnPointerDown() const { return static_cast<bool>(getOnPointerDown()); }
+    [[nodiscard]] bool hasOnPointerUp() const { return static_cast<bool>(getOnPointerUp()); }
+    [[nodiscard]] bool hasOnPointerMove() const { return static_cast<bool>(getOnPointerMove()); }
+    [[nodiscard]] bool hasOnWheel() const { return static_cast<bool>(getOnWheel()); }
+    [[nodiscard]] bool hasOnHoverEnter() const { return static_cast<bool>(getOnHoverEnter()); }
+    [[nodiscard]] bool hasOnHoverLeave() const { return static_cast<bool>(getOnHoverLeave()); }
+    [[nodiscard]] bool hasOnDragStart() const { return static_cast<bool>(getOnDragStart()); }
+    [[nodiscard]] bool hasOnDragMove() const { return static_cast<bool>(getOnDragMove()); }
+    [[nodiscard]] bool hasOnDragEnd() const { return static_cast<bool>(getOnDragEnd()); }
+    [[nodiscard]] bool hasAnyDragCallback() const {
+        return hasOnDragStart() || hasOnDragMove() || hasOnDragEnd();
+    }
+    [[nodiscard]] bool hasPointerCallbacks() const;
+
+    // Cursor shape requested while the pointer hovers this element. The
+    // deepest non-Default shape in the hovered enabled chain wins.
+    void setCursorShape(CursorShape shape) { m_cursorShape = shape; }
+    [[nodiscard]] CursorShape getCursorShape() const { return m_cursorShape; }
+
     void render(SDL_Renderer* renderer);
     
-    virtual bool isOverlay() const { return false; }
+    virtual bool isOverlay() const {
+        // ContextMenu is modeled in its own header without an override; keep
+        // it in the overlay layer (never modal).
+        return getComponentTypeId() == ComponentType::ContextMenu;
+    }
+    /// Input modality (separate from the render overlay layer). Menus and
+    /// popups are overlays but not modal; ModalDialog is modal while open and
+    /// visibly active. Only the topmost active modal blocks outside input.
+    [[nodiscard]] virtual bool isModal() const { return false; }
     virtual void renderOverlay(SDL_Renderer* renderer);
     void setClipChildren(bool clip);
 
@@ -303,6 +433,18 @@ protected:
     // Every handleEvent() override must call this first so hooks work on
     // TextInput/TextArea/StringGrid/ListView/ModalDialog too.
     bool dispatchEventHook(const SDL_Event& e);
+
+    // Pointer callback dispatch (EventDispatcher) and hover-state helpers.
+    [[nodiscard]] bool isPointerInputEligible() const;
+    void updatePointerHover(bool hovered, int windowX, int windowY, uint32_t modifiers);
+    void clearPointerHoverRecursive();
+    void clearHoverStateRecursive();
+    // Modal activation: drop hover state without firing pointer callbacks.
+    void clearHoverStateSilently();
+    // Called by setVisible() when m_visible changes (ModalDialog hooks it to
+    // release/acquire modality promptly).
+    virtual void onVisibilityChanged(bool /*visible*/) {}
+    [[nodiscard]] bool isPointerHovered() const { return m_pointerHovered; }
     // Render this element (and children) with the parent's clip. Does NOT
     // restore the clip at the end: every branch that changes it restores the
     // entry clip itself. GUIManager uses this directly for top-levels so a
@@ -310,6 +452,7 @@ protected:
     // should use the public render(SDL_Renderer*), which restores the viewport.
     void render(SDL_Renderer* renderer, const SDL_Rect& parent_clip_rect);
     friend class GUIManager;
+    friend class EventDispatcher;
 
     // Obrys fokusu klawiatury dla elementów nierotowanych (direct draw,
     // poza cache'em). Rotowane używają m_focusTexture (patrz render).
@@ -338,15 +481,35 @@ protected:
     
     std::string m_id;
     int m_control_id = -1;
+    DialogButtonRole m_dialogButtonRole = DialogButtonRole::None;
     bool m_canGetKeyboardFocus = false;
     bool m_clip_children = true;
     std::array<DrawHook, 3> m_drawHooks{};
     EventHook m_eventHook;
+    struct PointerCallbacks {
+        PointerCallback onPointerDown;
+        PointerCallback onPointerUp;
+        PointerCallback onPointerMove;
+        PointerCallback onWheel;
+        PointerCallback onHoverEnter;
+        PointerCallback onHoverLeave;
+        PointerCallback onDragStart;
+        PointerCallback onDragMove;
+        PointerCallback onDragEnd;
+    };
+    std::unique_ptr<PointerCallbacks> m_pointerCallbacks;
+    bool m_pointerHovered = false;
+    CursorShape m_cursorShape = CursorShape::Default;
+    [[nodiscard]] PointerCallbacks& ensurePointerCallbacks();
     
     // === Layout data ===
     Anchor m_anchor;  // Anchor for responsive positioning (consumed by AnchorLayout)
     Dock m_dock = Dock::None;  // Dock edge (consumed by DockLayout)
     std::unique_ptr<ILayoutManager> m_layoutManager;  // null = default AnchorLayout
+    bool m_layoutDirty = false;
+    bool m_inLayoutArrange = false;
+    bool m_inSizeLayout = false;
+    void clearLayoutDirtyRecursive();
 
     virtual void draw(SDL_Renderer* renderer) { drawBackgroundAndBorder(renderer); }
 

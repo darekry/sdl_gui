@@ -868,3 +868,296 @@ TEST_CASE("ListView - Callback Independence", "[list_view]") {
         REQUIRE(!activated);
     }
 }
+TEST_CASE("ListView - Item metadata and batch APIs", "[list_view][metadata]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+
+    SECTION("setItems populates items and metadata") {
+        auto listView = std::make_unique<ListView>(manager, 10, 10, 200, 300);
+        ListView* ptr = listView.get();
+        RowMetadata first;
+        first.id = "item-a";
+        first.backgroundColor = SDL_Color{15, 25, 35, 255};
+        first.icon = "icon-a";
+        RowMetadata second;
+        second.id = "item-b";
+        second.enabled = false;
+        second.textColor = SDL_Color{200, 180, 160, 255};
+
+        ptr->setItems({
+            ListView::Item{"Alpha", first},
+            ListView::Item{"Beta", second}
+        });
+
+        REQUIRE(ptr->getItemCount() == 2);
+        REQUIRE(ptr->getItem(0) == "Alpha");
+        REQUIRE(ptr->getItem(1) == "Beta");
+        REQUIRE(ptr->getRowId(0) == "item-a");
+        REQUIRE(ptr->getRowId(1) == "item-b");
+        REQUIRE(ptr->isRowEnabled(0));
+        REQUIRE_FALSE(ptr->isRowEnabled(1));
+        REQUIRE(ptr->getRowMetadata(0).backgroundColor->r == 15);
+        REQUIRE(ptr->getRowMetadata(1).textColor->g == 180);
+        REQUIRE(ptr->getSelectedRow() == std::nullopt);
+    }
+
+    SECTION("addItem, insertItem and updateItem keep metadata aligned") {
+        auto listView = std::make_unique<ListView>(manager, 10, 10, 200, 300);
+        ListView* ptr = listView.get();
+        ptr->addItem("A", RowMetadata{.id = "id-a"});
+        ptr->addItem(ListView::Item{"C", RowMetadata{.id = "id-c", .enabled = false}});
+        ptr->insertItem(1, ListView::Item{"B", RowMetadata{.id = "id-b"}});
+
+        REQUIRE(ptr->getItemCount() == 3);
+        REQUIRE(ptr->getItem(0) == "A");
+        REQUIRE(ptr->getItem(1) == "B");
+        REQUIRE(ptr->getItem(2) == "C");
+        REQUIRE(ptr->getRowId(0) == "id-a");
+        REQUIRE(ptr->getRowId(1) == "id-b");
+        REQUIRE(ptr->getRowId(2) == "id-c");
+        REQUIRE_FALSE(ptr->isRowEnabled(2));
+
+        ptr->updateItem(0, ListView::Item{"A2", RowMetadata{.id = "id-a2"}});
+        REQUIRE(ptr->getItem(0) == "A2");
+        REQUIRE(ptr->getRowId(0) == "id-a2");
+
+        ptr->setItemMetadata(1, RowMetadata{.id = "id-b2"});
+        REQUIRE(ptr->getRowId(1) == "id-b2");
+        REQUIRE(ptr->getItem(1) == "B");
+    }
+
+    SECTION("removeItem shifts metadata and adjusts selection") {
+        auto listView = std::make_unique<ListView>(manager, 10, 10, 200, 300);
+        ListView* ptr = listView.get();
+        ptr->setItems({
+            ListView::Item{"A", RowMetadata{.id = "a"}},
+            ListView::Item{"B", RowMetadata{.id = "b"}},
+            ListView::Item{"C", RowMetadata{.id = "c"}}
+        });
+        ptr->setSelectedRow(2);
+        ptr->removeItem(0);
+        REQUIRE(ptr->getItemCount() == 2);
+        REQUIRE(ptr->getItem(0) == "B");
+        REQUIRE(ptr->getItem(1) == "C");
+        REQUIRE(ptr->getRowId(0) == "b");
+        REQUIRE(ptr->getRowId(1) == "c");
+        REQUIRE(ptr->getSelectedRow() == 1);
+
+        ptr->removeItem(1);
+        REQUIRE(ptr->getItemCount() == 1);
+        REQUIRE(ptr->getRowId(0) == "b");
+        REQUIRE(ptr->getSelectedRow() == std::nullopt);
+    }
+
+    SECTION("Sorting preserves item ids and metadata") {
+        auto listView = std::make_unique<ListView>(manager, 10, 10, 200, 300);
+        ListView* ptr = listView.get();
+        ptr->setItems({
+            ListView::Item{"Charlie", RowMetadata{.id = "c"}},
+            ListView::Item{"Alpha", RowMetadata{.id = "a", .enabled = false}},
+            ListView::Item{"Bravo", RowMetadata{.id = "b"}}
+        });
+        ptr->setRowIcon(0, "icon-c");
+        ptr->sortByColumn(0, SortDirection::Ascending);
+        REQUIRE(ptr->getItem(0) == "Alpha");
+        REQUIRE(ptr->getItem(1) == "Bravo");
+        REQUIRE(ptr->getItem(2) == "Charlie");
+        REQUIRE(ptr->getRowId(0) == "a");
+        REQUIRE(ptr->getRowId(1) == "b");
+        REQUIRE(ptr->getRowId(2) == "c");
+        REQUIRE_FALSE(ptr->isRowEnabled(0));
+        REQUIRE(ptr->getRowMetadata(2).icon == "icon-c");
+    }
+}
+
+TEST_CASE("ListView - Metadata selection and callbacks with id", "[list_view][metadata][callback]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+    constexpr int ROW_HEIGHT = 24;
+
+    SECTION("Selection metadata mirrors selected row") {
+        auto listView = std::make_unique<ListView>(manager, 10, 10, 200, 300);
+        ListView* ptr = listView.get();
+        ptr->setItems({
+            ListView::Item{"Row 0", RowMetadata{.id = "r0"}},
+            ListView::Item{"Row 1", RowMetadata{.id = "r1"}}
+        });
+        ptr->setSelectedRow(1);
+        REQUIRE(ptr->isRowSelected(1));
+        REQUIRE(ptr->isRowCurrent(1));
+        REQUIRE_FALSE(ptr->isRowSelected(0));
+        ptr->clearSelection();
+        REQUIRE_FALSE(ptr->isRowSelected(1));
+        REQUIRE_FALSE(ptr->isRowCurrent(1));
+    }
+
+    SECTION("Click callbacks carry row id and disabled rows are skipped") {
+        auto listView = std::make_unique<ListView>(manager, 10, 10, 200, 300);
+        ListView* ptr = listView.get();
+        manager.addElement(std::move(listView));
+        ptr->setItems({
+            ListView::Item{"Row 0", RowMetadata{.id = "r0"}},
+            ListView::Item{"Row 1", RowMetadata{.id = "r1"}}
+        });
+        ptr->setRowEnabled(0, false);
+
+        std::string clickedId;
+        size_t clickedRow = SIZE_MAX;
+        size_t selectedRow = SIZE_MAX;
+        std::string selectedId;
+        ptr->setOnRowClickWithId([&](ListView*, size_t row, const std::string& id) {
+            clickedRow = row;
+            clickedId = id;
+        });
+        ptr->setOnRowSelectionChangeWithId([&](ListView*, size_t row, const std::string& id) {
+            selectedRow = row;
+            selectedId = id;
+        });
+
+        const int clickX = 10 + 5;
+        // Disabled first row: click must not select or fire callbacks.
+        int clickY = 10 + ROW_HEIGHT / 2;
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, clickX, clickY));
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, clickX, clickY));
+        REQUIRE(ptr->getSelectedRow() == std::nullopt);
+        REQUIRE(clickedRow == SIZE_MAX);
+
+        // Enabled second row selects and reports its id.
+        clickY = 10 + ROW_HEIGHT + ROW_HEIGHT / 2;
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, clickX, clickY));
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, clickX, clickY));
+        REQUIRE(ptr->getSelectedRow() == 1);
+        REQUIRE(clickedRow == 1);
+        REQUIRE(clickedId == "r1");
+        REQUIRE(selectedRow == 1);
+        REQUIRE(selectedId == "r1");
+    }
+
+    SECTION("Activation and double-click callbacks carry row id") {
+        auto listView = std::make_unique<ListView>(manager, 10, 10, 200, 300);
+        ListView* ptr = listView.get();
+        manager.addElement(std::move(listView));
+        manager.setKeyboardFocus(ptr);
+        ptr->setItems({
+            ListView::Item{"Row 0", RowMetadata{.id = "r0"}},
+            ListView::Item{"Row 1", RowMetadata{.id = "r1"}}
+        });
+        ptr->setSelectedRow(1);
+
+        size_t activatedRow = SIZE_MAX;
+        std::string activatedId;
+        ptr->setOnRowActivateWithId([&](ListView*, size_t row, const std::string& id) {
+            activatedRow = row;
+            activatedId = id;
+        });
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_RETURN));
+        REQUIRE(activatedRow == 1);
+        REQUIRE(activatedId == "r1");
+
+        size_t doubleClickedRow = SIZE_MAX;
+        std::string doubleClickedId;
+        ptr->setOnRowDoubleClickWithId([&](ListView*, size_t row, const std::string& id) {
+            doubleClickedRow = row;
+            doubleClickedId = id;
+        });
+        const int clickX = 10 + 5;
+        const int clickY = 10 + ROW_HEIGHT / 2;
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, clickX, clickY));
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, clickX, clickY));
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, clickX, clickY));
+        REQUIRE(doubleClickedRow == 0);
+        REQUIRE(doubleClickedId == "r0");
+        ptr->stopEditing();
+    }
+}
+
+TEST_CASE("ListView - Extended keyboard navigation", "[list_view][keyboard]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+
+    auto makeList = [&](size_t count, int height = 200) {
+        auto listView = std::make_unique<ListView>(manager, 10, 10, 200, height);
+        ListView* ptr = listView.get();
+        for (size_t i = 0; i < count; ++i) {
+            ptr->addItem(ListView::Item{"Row " + std::to_string(i),
+                                        RowMetadata{.id = "row-" + std::to_string(i)}});
+        }
+        manager.addElement(std::move(listView));
+        manager.setKeyboardFocus(ptr);
+        return ptr;
+    };
+
+    SECTION("Arrow keys skip disabled rows") {
+        ListView* list = makeList(5);
+        list->setRowEnabled(1, false);
+        list->setSelectedRow(0);
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_DOWN));
+        REQUIRE(list->getSelectedRow() == 2);
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_UP));
+        REQUIRE(list->getSelectedRow() == 0);
+    }
+
+    SECTION("Home and End skip disabled first/last rows") {
+        ListView* list = makeList(6);
+        list->setRowEnabled(0, false);
+        list->setRowEnabled(5, false);
+        list->setSelectedRow(3);
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_END));
+        REQUIRE(list->getSelectedRow() == 4);
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_HOME));
+        REQUIRE(list->getSelectedRow() == 1);
+    }
+
+    SECTION("PageUp and PageDown navigate by page") {
+        ListView* list = makeList(10, 100);
+        list->setSelectedRow(0);
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN));
+        REQUIRE(list->getSelectedRow() == 4);
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_PAGEUP));
+        REQUIRE(list->getSelectedRow() == 0);
+    }
+
+    SECTION("Typeahead searches items case-insensitively") {
+        auto listView = std::make_unique<ListView>(manager, 10, 10, 200, 200);
+        ListView* list = listView.get();
+        list->setItems({
+            ListView::Item{"Alpha", RowMetadata{.id = "a"}},
+            ListView::Item{"Beta", RowMetadata{.id = "b"}},
+            ListView::Item{"Bravo", RowMetadata{.id = "br"}},
+            ListView::Item{"Charlie", RowMetadata{.id = "c"}}
+        });
+        manager.addElement(std::move(listView));
+        manager.setKeyboardFocus(list);
+        list->setSelectedRow(0);
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, 'b'));
+        REQUIRE(list->getSelectedRow() == 1);
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, 'r'));
+        REQUIRE(list->getSelectedRow() == 2);
+    }
+}
+
+TEST_CASE("ListView - Metadata rendering", "[list_view][metadata][render]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+    manager.setTheme(Theme::createDefaultTheme());
+    manager.handleResize(640, 480);
+    helper.primeTextureAs("list-icon", helper.makeStubTexture(8, 8, 50, 150, 250, 255));
+
+    auto listView = std::make_unique<ListView>(manager, 10, 10, 200, 300);
+    ListView* ptr = listView.get();
+    manager.addElement(std::move(listView));
+    ptr->setItems({
+        ListView::Item{"Styled", RowMetadata{.id = "s", .backgroundColor = SDL_Color{30, 40, 50, 255},
+                                             .textColor = SDL_Color{240, 230, 220, 255}, .icon = "list-icon"}},
+        ListView::Item{"Disabled", RowMetadata{.id = "d", .enabled = false}},
+        ListView::Item{"Missing icon", RowMetadata{.id = "m", .icon = "no-such-icon.png"}}
+    });
+    ptr->setSelectedRow(0);
+    int hookCalls = 0;
+    ptr->setCellDrawHook([&](StringGrid*, SDL_Renderer*, CellCoord, const SDL_Rect&) { ++hookCalls; });
+
+    manager.update();
+    manager.cleanup();
+    manager.render();
+    REQUIRE(hookCalls >= 3);
+}

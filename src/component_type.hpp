@@ -46,6 +46,8 @@ enum class ComponentType : uint8_t {
     FormDialog,
     CustomControl,
     MenuList,
+    Canvas2D,
+    ListDialog,
     Count
 };
 
@@ -84,6 +86,8 @@ inline std::string_view componentTypeToString(ComponentType t) {
         case ComponentType::FormDialog:    return "FormDialog";
         case ComponentType::CustomControl: return "CustomControl";
         case ComponentType::MenuList:      return "MenuList";
+        case ComponentType::Canvas2D:      return "Canvas2D";
+        case ComponentType::ListDialog:    return "ListDialog";
         default:                           return "GUIElement";
     }
 }
@@ -121,6 +125,8 @@ inline ComponentType componentTypeFromString(std::string_view s) {
     if (s == "FormDialog")    return ComponentType::FormDialog;
     if (s == "CustomControl") return ComponentType::CustomControl;
     if (s == "MenuList")      return ComponentType::MenuList;
+    if (s == "Canvas2D")      return ComponentType::Canvas2D;
+    if (s == "ListDialog" || s == "ChoiceDialog") return ComponentType::ListDialog;
     if (s == "GUIElement")    return ComponentType::GUIElement;
     return ComponentType::Unknown;
 }

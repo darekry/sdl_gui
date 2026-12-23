@@ -5,6 +5,9 @@
 #include "../src/text_area.hpp"
 #include "../src/gui_manager.hpp"
 #include "../src/context_menu.hpp"
+#include "../src/theme.hpp"
+#include "../src/theme_presets.hpp"
+#include "../src/constants.hpp"
 
 static std::vector<Uint8> readPixelRow(SDL_Renderer* renderer, int x, int y, int w) {
     SDL_Rect rect{x, y, w, 1};
@@ -2526,4 +2529,244 @@ TEST_CASE("TextArea - Mouse capture during selection drag", "[text_area][capture
     manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 600, 400));
     REQUIRE_FALSE(ptr->hasMouseCapture());
     REQUIRE(manager.getMouseCapture() == nullptr);
+}
+
+TEST_CASE("TextArea - theme font constructor", "[text_area][theme]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+    manager.setTheme(Theme::createDefaultTheme());
+
+    auto ta = std::make_unique<TextArea>(manager, 20, 20, 240, 100);
+    TextArea* area = ta.get();
+    manager.addElement(std::move(ta));
+
+    REQUIRE(area->getFontPath() == constants::kDefaultFontPath);
+    REQUIRE(area->getFontSize() == 14);
+
+    area->setText("Theme font");
+    manager.update();
+    manager.cleanup();
+    manager.render();
+
+    auto row = readPixelRow(helper.getRenderer(), 22, 25, 80);
+    REQUIRE(std::any_of(row.begin(), row.end(), [](Uint8 b) { return b != 0; }));
+
+    // Theme swap re-resolves the theme font size on the next render.
+    manager.setTheme(ThemePresets::createDarkTheme());
+    REQUIRE(area->getFontSize() == 16);
+    manager.render();
+    REQUIRE(area->getFontSize() == 16);
+
+    // Local style override wins over the theme font.
+    Style s;
+    s.fontSize = 22;
+    area->setStyle(ElementState::Normal, s);
+    REQUIRE(area->getFontSize() == 22);
+
+    // Explicit-font constructor keeps its own specification.
+    TextArea explicitArea(manager, 0, 0, 200, 100, "assets/fonts/font.ttf", 18);
+    REQUIRE(explicitArea.getFontPath() == "assets/fonts/font.ttf");
+    REQUIRE(explicitArea.getFontSize() == 18);
+    manager.setTheme(Theme::createDefaultTheme());
+    REQUIRE(explicitArea.getFontSize() == 18);
+}
+
+TEST_CASE("TextArea - locked scrolling and keyboard operations", "[text_area][locked]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+    manager.setTheme(Theme::createDefaultTheme());
+    manager.handleResize(400, 300);
+
+    auto ta = std::make_unique<TextArea>(manager, 50, 50, 220, 100, "assets/fonts/font.ttf", 14);
+    TextArea* area = ta.get();
+    std::string longText = "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10";
+    area->setText(longText);
+    area->setLocked(true);
+    manager.addElement(std::move(ta));
+
+    REQUIRE(area->getScrollRange() > 0);
+
+    SECTION("locked mouse wheel scrolls when pointer is over the area") {
+        manager.processEvent(helper.createMouseMotion(100, 100));
+        REQUIRE_FALSE(area->isHovered());
+        REQUIRE(area->getScrollOffset() == 0);
+
+        manager.processEvent(helper.createMouseWheel(-1, 0));
+        REQUIRE(area->getScrollOffset() > 0);
+        REQUIRE_FALSE(area->isHovered());
+
+        int afterDown = area->getScrollOffset();
+        manager.processEvent(helper.createMouseWheel(1, 0));
+        REQUIRE(area->getScrollOffset() < afterDown);
+    }
+
+    SECTION("locked keys allow scroll/selection/copy but never mutate") {
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 60, 60));
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 60, 60));
+        REQUIRE(manager.getKeyboardFocus() == area);
+        REQUIRE_FALSE(area->isHovered());
+
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_END, SDL_KMOD_CTRL));
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_LEFT, SDL_KMOD_SHIFT));
+        REQUIRE(area->hasSelection());
+        REQUIRE(area->getSelection() == "0");
+
+        SDL_SetClipboardText("");
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_C, SDL_KMOD_CTRL));
+        char* clip = SDL_GetClipboardText();
+        REQUIRE(clip != nullptr);
+        REQUIRE(std::string(clip) == "0");
+        SDL_free(clip);
+
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_A, SDL_KMOD_CTRL));
+        REQUIRE(area->getSelection() == longText);
+
+        manager.processEvent(helper.createTextInputEvent("X"));
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_BACKSPACE));
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_DELETE));
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_RETURN));
+        SDL_SetClipboardText("PASTE");
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_V, SDL_KMOD_CTRL));
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_X, SDL_KMOD_CTRL));
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_HOME, SDL_KMOD_CTRL));
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN));
+        manager.processEvent(helper.createKeyEvent(SDL_EVENT_KEY_DOWN, SDLK_PAGEUP));
+        REQUIRE(area->getText() == longText);
+    }
+
+    SECTION("locked drag selection does not mutate and can copy") {
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 52, 58));
+        REQUIRE(area->hasKeyboardFocus());
+        manager.processEvent(helper.createMouseMotion(110, 58));
+        REQUIRE(area->hasSelection());
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 110, 58));
+        REQUIRE_FALSE(area->hasMouseCapture());
+        REQUIRE(area->getText() == longText);
+        REQUIRE(area->getSelection() == "line1");
+    }
+
+    SECTION("locked context menu offers only Copy and Select All") {
+        manager.processEvent(helper.createMouseEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, 100, 80));
+        REQUIRE(manager.isContextMenuVisible());
+        ContextMenu* menu = manager.getContextMenu();
+        REQUIRE(menu->getItemCount() == 3);
+        REQUIRE_FALSE(menu->isItemEnabled(0));
+        REQUIRE(menu->isItemEnabled(2));
+    }
+}
+
+TEST_CASE("TextArea - scrollbar visibility and geometry", "[text_area][scrollbar]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+    manager.setTheme(Theme::createDefaultTheme());
+
+    auto ta = std::make_unique<TextArea>(manager, 20, 20, 200, 100, "assets/fonts/font.ttf", 14);
+    TextArea* area = ta.get();
+    manager.addElement(std::move(ta));
+
+    SECTION("auto hiding without overflow, forced visible via setter") {
+        area->setText("short");
+        REQUIRE(area->getScrollRange() == 0);
+        REQUIRE_FALSE(area->isScrollbarVisible());
+        REQUIRE_FALSE(area->isHovered());
+
+        area->setScrollbarVisible(true);
+        REQUIRE(area->isScrollbarVisible());
+        SDL_Rect track = area->getScrollbarTrackRect();
+        SDL_Rect thumb = area->getScrollbarThumbRect();
+        REQUIRE(track.w > 0);
+        REQUIRE(track.h > 0);
+        REQUIRE(track.x + track.w <= area->getWidth());
+        REQUIRE(thumb.x >= track.x);
+        REQUIRE(thumb.y >= track.y);
+        REQUIRE(thumb.y + thumb.h <= track.y + track.h);
+
+        area->setScrollbarVisible(false);
+        REQUIRE_FALSE(area->isScrollbarVisible());
+    }
+
+    SECTION("visible on overflow, thumb proportional, offset clamps") {
+        std::string many;
+        for (int i = 0; i < 40; ++i) {
+            if (i) many += '\n';
+            many += "row " + std::to_string(i);
+        }
+        area->setText(many);
+        manager.render();
+
+        REQUIRE(area->getScrollRange() > 0);
+        REQUIRE(area->isScrollbarVisible());
+        const SDL_Rect track = area->getScrollbarTrackRect();
+        const SDL_Rect thumbTop = area->getScrollbarThumbRect();
+        REQUIRE(track.x + track.w <= area->getWidth());
+        REQUIRE(thumbTop.h < track.h);
+        REQUIRE(thumbTop.y == track.y);
+        REQUIRE(area->getScrollOffset() == 0);
+
+        area->setScrollOffset(area->getScrollRange());
+        REQUIRE(area->getScrollOffset() == area->getScrollRange());
+        const SDL_Rect thumbBottom = area->getScrollbarThumbRect();
+        REQUIRE(thumbBottom.y > thumbTop.y);
+        REQUIRE(thumbBottom.y + thumbBottom.h <= track.y + track.h);
+
+        area->setScrollOffset(area->getScrollRange() + 500);
+        REQUIRE(area->getScrollOffset() == area->getScrollRange());
+        area->setScrollOffset(-50);
+        REQUIRE(area->getScrollOffset() == 0);
+
+        area->setText("short");
+        REQUIRE(area->getScrollOffset() == 0);
+        REQUIRE(area->getScrollRange() == 0);
+
+        // Explicit enable forces visibility even without overflow.
+        area->setScrollbarVisible(true);
+        REQUIRE(area->isScrollbarVisible());
+        area->setScrollbarVisible(false);
+        REQUIRE_FALSE(area->isScrollbarVisible());
+    }
+
+    SECTION("dragging the thumb scrolls the content") {
+        std::string many;
+        for (int i = 0; i < 40; ++i) {
+            if (i) many += '\n';
+            many += "row " + std::to_string(i);
+        }
+        area->setText(many);
+        manager.render();
+        REQUIRE(area->isScrollbarVisible());
+        REQUIRE(area->getScrollRange() > 0);
+
+        const SDL_Rect track = area->getScrollbarTrackRect();
+        const SDL_Rect thumb = area->getScrollbarThumbRect();
+        const int absX = area->getAbsolutePosition().x + track.x + track.w / 2;
+        const int absY = area->getAbsolutePosition().y + thumb.y + thumb.h / 2;
+
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, absX, absY));
+        REQUIRE(area->hasMouseCapture());
+        manager.processEvent(helper.createMouseMotion(absX, absY + 30));
+        REQUIRE(area->getScrollOffset() > 0);
+        manager.processEvent(helper.createMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, absX, absY + 30));
+        REQUIRE_FALSE(area->hasMouseCapture());
+    }
+
+    SECTION("resize invalidates wrapping and clamps offset") {
+        std::string para = "word ";
+        for (int i = 0; i < 30; ++i) para += "item" + std::to_string(i) + " ";
+        area->setText(para);
+        manager.render();
+        const int wideRange = area->getScrollRange();
+        REQUIRE(wideRange > 0);
+
+        area->setScrollOffset(wideRange);
+        area->setSize(80, 100);
+        manager.render();
+        const int narrowRange = area->getScrollRange();
+        REQUIRE(narrowRange > wideRange);
+        REQUIRE(area->getScrollOffset() <= narrowRange);
+
+        area->setSize(2000, 100);
+        manager.render();
+        REQUIRE(area->getScrollRange() == 0);
+        REQUIRE(area->getScrollOffset() == 0);
+    }
 }

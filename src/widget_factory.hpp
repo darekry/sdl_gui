@@ -20,6 +20,8 @@
 
 #include "std.hpp"
 
+#include <SDL3/SDL.h>
+
 class GUIManager;
 class GUIElement;
 
@@ -34,11 +36,35 @@ struct WidgetOptionSpec {
     bool selected = false;
 };
 
+struct WidgetListItemSpec {
+    std::string text;
+    std::string id;
+    bool enabled = true;
+    bool selected = false;
+    bool current = false;
+    std::optional<SDL_Color> backgroundColor;
+    std::optional<SDL_Color> textColor;
+    std::optional<std::string> icon;
+};
+
+struct WidgetGridRowSpec {
+    std::vector<std::string> cells;
+    std::string id;
+    bool enabled = true;
+    bool selected = false;
+    bool current = false;
+    std::optional<SDL_Color> backgroundColor;
+    std::optional<SDL_Color> textColor;
+    std::optional<std::string> icon;
+};
+
 struct WidgetProps {
     int x = 0, y = 0, w = 0, h = 0;
 
     // Scalars (only the owning widget type reads its own fields).
     std::string text;
+    std::string title;
+    std::string prompt;
     std::string fontPath;
     int fontSize = -1;
     bool checked = false;
@@ -47,6 +73,11 @@ struct WidgetProps {
     bool wordWrap = true;
     bool draggable = false;
     bool vertical = false;
+
+    int wrapWidth = 0;
+    bool autoHeight = true;
+    bool useThemeFont = false;
+    bool scrollbarVisible = true;
 
     int minVal = 0, maxVal = 100, value = 0;
     int lowerVal = 0, upperVal = 100;
@@ -65,6 +96,7 @@ struct WidgetProps {
     int rowHeight = -1, headerHeight = -1, rowHeaderWidth = -1;  // <0 = keep widget default
     bool hasHScroll = false, hScrollEnabled = true;
     bool hasVScroll = false, vScrollEnabled = true;
+    bool hasGridRows = false;
 
     int tabHeight = 30;
 
@@ -86,6 +118,8 @@ struct WidgetProps {
     bool hasOptionSpacing = false, hasOptionMargins = false, hasOptionSizes = false;
 
     std::vector<std::string> items;
+    std::vector<WidgetListItemSpec> listItems;
+    std::vector<WidgetGridRowSpec> gridRows;
     std::vector<WidgetTabSpec> tabs;
     std::vector<WidgetOptionSpec> options;
 };

@@ -51,6 +51,13 @@ the manager) — child coordinates are relative to the parent. Widgets without
 a rect constructor (e.g. `Label`) become children via
 `parent->addChild(std::make_unique<T>(manager, ...))`.
 
+**Automatic relayout**: anchors, docks, `StackLayout`, visibility and size
+changes all queue relayout via `invalidateLayout()`; `update()`/`render()`
+flush it before drawing. Do not call `relayout_now()` after every change — use
+`invalidateLayout()`/`flushLayout()` (or `relayout_now()`) only when the new
+geometry must be ready immediately in the same callback. See
+`dist/docs/layouts.md`.
+
 ## Widget selection by use case
 
 | Use case | Widget | Doc |
@@ -63,7 +70,8 @@ a rect constructor (e.g. `Label`) become children via
 | On/off options | `Checkbox`, `RadioButton` + `RadioGroup` | widgets/Checkbox.md |
 | Numeric options | `Slider`, `RangeSlider` (value→label via `linkLabel`, value→variable via `bindSliderValue`, multi-slider `onAnyChange`; builders in `ui_helpers.hpp`: `addTracked`, `addButton`/`addLabel`, `styleCard`, `addLabeledCheckbox`, `makeGrid`, status bars) | widgets/Slider.md |
 | Single choice from a list | `ComboBox` (callback: public field `on_selection_changed`) | widgets/ComboBox.md |
-| Item lists (files, logs) | `ListView` (`addItem`, `setOnRowClick`, `setOnRowActivate`) | widgets/ListView.md |
+| Modal single-choice dialog | `ListDialog` / `ChoiceDialog` (`create` returns top-level dialog; result = selected index or `-1`; disabled rows skipped) | widgets/ListDialog.md |
+| Item lists (files, logs) | `ListView` (`addItem`, `setOnRowClick`, `setOnRowActivate`, row metadata `id`/`icon`/colors, `WithId` callbacks) | widgets/ListView.md |
 | Tables | `StringGrid` (sorting, selection, cell editing) | widgets/StringGrid.md |
 | Tabs (settings pages) | `TabControl` | widgets/TabControl.md |
 | Scrollable content | `ScrollArea` (hosts any widget as content) | widgets/ScrollArea.md |
@@ -72,11 +80,12 @@ a rect constructor (e.g. `Label`) become children via
 | Radial menus / dashboards | `ArcContainer` (children arranged on an arc) | widgets/ArcContainer.md |
 | Sprites / loading animations | `AnimatedImage` (sprite sheets) | widgets/AnimatedImage.md |
 | Drawing / annotation | `Canvas` (pen color, clear) | widgets/Canvas.md |
+| Persistent 2D drawing / custom HUD boards | `Canvas2D` (retained commands: shapes, text, images, clip, transform, `ViewTransform`, `onPaint`) | widgets/Canvas2D.md |
 | Static images / pixel art | `Image` (Fit/Stretch/Center/None, nearest scaling) | widgets/Image.md |
 | Custom mouse cursor | `Cursor` (9 states, animated sheets, system-cursor mode) | widgets/Cursor.md |
 | Shader effects / GPU panels | `ShaderPanel` (requires GPU renderer) | widgets/ShaderPanel.md |
 | Win32 menu bar | `MenuBar` (submenus, check/radio, shortcuts, mnemonics) | widgets/MenuBar.md |
-| Game world camera | `WorldView` (2D pan over world-sized content) | widgets/WorldView.md |
+| Game world camera | `WorldView` (2D pan + zoom; LMB/MMB drag, wheel zoom around cursor; `Canvas2D` world content) | widgets/WorldView.md |
 
 ## Form pattern
 
@@ -100,6 +109,43 @@ Rules of thumb:
   handling there.
 - A `ComboBox` inside a clipped/scrollable parent can be cut off; keep it
   top-level or inside a plain panel.
+- Automatic relayout handles `setVisible`/`setSize`/anchor changes; don't
+  sprinkle `relayout_now()` calls — see `dist/docs/layouts.md`.
+
+## Pointer callbacks, drag and cursor shapes
+
+Prefer element pointer callbacks over parsing raw SDL mouse events, and use
+callbacks for widgets that need custom interaction:
+
+```cpp
+auto board = manager.create<Canvas2D>(300, 60, 320, 200);
+board->setCursorShape(CursorShape::Crosshair);
+
+board->setOnPointerDown([](GUIElement*, const PointerEvent& e) {
+    return e.button == PointerButton::Left;   // consume -> no bubbling/legacy handler
+});
+board->setOnDragStart([](GUIElement*, const PointerEvent& e) { return true; });
+board->setOnDragMove([](GUIElement*, const PointerEvent& e) {
+    // e.localX/localY is per-recipient and stays valid outside the widget bounds
+    return true;
+});
+board->setOnWheel([](GUIElement*, const PointerEvent& e) {
+    return e.wheelY != 0.0f;
+});
+```
+
+- `PointerEvent` carries window and local coordinates, button, click count,
+  modifiers and wheel deltas. Callbacks bubble from the deepest hit element to
+  ancestors; returning `true` consumes the event.
+- Defining any `onDragStart/Move/End` callback auto-captures the mouse on LMB
+  down (`moveOutside`, `autoReleaseOnUp`) — no manual `captureMouse` needed for
+  simple drags.
+- `setCursorShape(...)` picks the deepest non-`Default` shape among hovered
+  enabled elements; query with `manager.getHoveredCursorShape()`.
+- `hoverEnter`/`hoverLeave` are notifications (return value ignored); a modal
+  dialog suppresses hover/pointer/cursor on the background.
+
+## Dialogs and file access
 
 ## Dialogs and file access
 
@@ -120,13 +166,39 @@ FileDialog* fd = FileDialog::createOpen(manager, "Open layout",
 
 ColorDialog::create(manager, "Accent color", SDL_Color{98, 114, 164, 255},
                     [](SDL_Color c) { /* apply on OK */ });
+
+ListDialog* pick = ListDialog::create(manager, "Destination", "Pick one", {
+    {"north", "North", true, false},
+    {"ruins", "Ruins (disabled)", false, false},
+    {"south", "South", true, true},
+});
+pick->setOnSelect([](ListDialog* d, const std::string& id, size_t index) {
+    // d->getResult() == index; result is -1 on cancel
+});
+pick->setOnCancel([](ListDialog*) { /* result -1 */ });
 ```
 
 - `DialogBox` must be added via `manager.addElement(...)`;
-  `MessageBox`, `FileDialog` and `ColorDialog` factories add themselves.
+  `MessageBox`, `FileDialog`, `ColorDialog` and `ListDialog`/`ChoiceDialog`
+  factories add themselves as top-level overlays and center themselves.
   All share the `ModalDialog` base (`closeWithResult`/`getResult`,
-  Esc→Cancel, Enter→Confirm) and are overlays — GUI behind them is inert.
-  Generic forms with control-id registries: `FormDialog` (`widgets/FormDialog.md`).
+  modal overlay behavior, focus trap, focus save/restore). Generic forms with
+  control-id registries: `FormDialog` (`widgets/FormDialog.md`).
+- **Modality**: an open, visible dialog (`isModal()`) blocks pointer, wheel,
+  keyboard, context-menu, hover and cursor events outside its subtree; nested
+  modals form a stack and only the topmost wins. Tab/Shift+Tab cycles only
+  inside the dialog; closing/hiding restores the previous focus.
+- **Roles**: `Enter`/`KP_ENTER` activates the `DialogButtonRole::Default`
+  button via `performClick()`, `Esc` the `Cancel` button (or `onConfirm`/
+  `onCancel`). `DialogBox` assigns roles automatically; `FormDialog` has
+  `setDefaultButton`/`setCancelButton`; set roles on any button with
+  `setDialogButtonRole`.
+- **Scrim**: disabled by default; `dialog->setScrimEnabled(true)` (and
+  `setScrimColor({0,0,0,140})`) paints a full-viewport backdrop behind the
+  dialog.
+- `ListDialog` result convention: confirmed selection index (`>= 0`) in
+  `getResult()` / `onSelect`, cancel `-1` / `onCancel`; disabled rows are
+  skipped and confirmation with no selectable row is a no-op.
 - `FileDialog` callback receives the full path; the dialog closes itself.
   Do not store the returned pointer beyond the dialog's lifetime.
 - Dialog buttons mark the dialog for deletion — use `ElementRef` if the
@@ -153,8 +225,14 @@ automatically. Direct `Style` field mutation requires `markDirty()`.
 
 - Show file lists in `ListView` with double-click activation
   (`setOnRowActivate`); populate/refresh with `clearItems()` + `addItem()`.
-- Tables with `StringGrid` — per-cell text, sorting, editable cells.
-- Event logs: `TextArea` (append) or `ListView` with auto-scroll.
+- Tables with `StringGrid` — per-cell text, sorting, editable cells, row/cell
+  metadata (`id`, icons, colors), batch `setRows`, custom cell draw hook.
+- Persistent 2D boards/plots/HUD panels: `Canvas2D` with retained commands and
+  `setOnPaint` rebuild when marked dirty; `ViewTransform` for world/view
+  coordinates (`widgets/Canvas2D.md`).
+- Event logs: `TextArea` (append, word wrap, scrollbar, theme font via
+  `TextArea(manager, ...)` or explicit font constructor) or `ListView` with
+  auto-scroll.
 - Long-running tasks: `ProgressBar` driven by `TimerManager::addTimer(...,
   singleShot=false, ...)` or `AnimationManager` cycling callbacks.
 - One-shot delays / polling without a target widget: `manager.after(ms, fn)`,

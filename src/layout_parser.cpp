@@ -205,6 +205,8 @@ void LayoutParser::fillPropsFromNode(void* node, const std::string& type, Widget
         // Label sam wymiaruje się z tekstu — pozycja z atrybutów, rozmiar auto.
         p.text = getString(node, "text", "");
         p.fontSize = getInt(node, "fontSize", -1);
+        p.wrapWidth = getInt(node, "wrapWidth", 0);
+        p.autoHeight = getBool(node, "autoHeight", true);
     } else if (type == "Checkbox") {
         p.checked = getBool(node, "checked", false);
     } else if (type == "RadioButton") {
@@ -260,6 +262,32 @@ void LayoutParser::fillPropsFromNode(void* node, const std::string& type, Widget
             p.hasVScroll = true;
             p.vScrollEnabled = getBool(node, "vScrollEnabled", true);
         }
+        if (isArray(node, "rows")) {
+            p.hasGridRows = true;
+            forEachInArray(node, "rows", [this, &p](void* rowNode) {
+                WidgetGridRowSpec row;
+                if (isArray(rowNode, "cells")) {
+                    forEachInArray(rowNode, "cells", [this, &row](void* cellNode) {
+                        row.cells.push_back(getDirectString(cellNode, ""));
+                    });
+                }
+                row.id = getString(rowNode, "id", "");
+                row.enabled = getBool(rowNode, "enabled", true);
+                row.selected = getBool(rowNode, "selected", false);
+                row.current = getBool(rowNode, "current", false);
+                if (hasNode(rowNode, "backgroundColor")) {
+                    row.backgroundColor = parseColor(getString(rowNode, "backgroundColor", ""));
+                }
+                if (hasNode(rowNode, "textColor")) {
+                    row.textColor = parseColor(getString(rowNode, "textColor", ""));
+                }
+                if (hasNode(rowNode, "icon")) {
+                    std::string icon = getString(rowNode, "icon", "");
+                    if (!icon.empty()) row.icon = std::move(icon);
+                }
+                p.gridRows.push_back(std::move(row));
+            });
+        }
     } else if (type == "TextInput") {
         if (hasNode(node, "text")) p.text = getString(node, "text");
         p.locked = getBool(node, "locked", false);
@@ -269,6 +297,9 @@ void LayoutParser::fillPropsFromNode(void* node, const std::string& type, Widget
         p.fontSize = getInt(node, "fontSize", 16);
         p.wordWrap = getBool(node, "wordWrap", true);
         p.locked = getBool(node, "locked", false);
+        p.useThemeFont = getBool(node, "useThemeFont",
+                                 getBool(node, "themeFont", false));
+        p.scrollbarVisible = getBool(node, "scrollbarVisible", true);
     } else if (type == "ComboBox") {
         if (isArray(node, "items")) {
             forEachInArray(node, "items", [this, &p](void* itemNode) {
@@ -343,9 +374,44 @@ void LayoutParser::fillPropsFromNode(void* node, const std::string& type, Widget
         if (hasNode(node, "rowHeight")) p.rowHeight = getInt(node, "rowHeight", 25);
         if (isArray(node, "items")) {
             forEachInArray(node, "items", [this, &p](void* itemNode) {
-                std::string text = getString(itemNode, "text", "");
-                if (text.empty()) text = getDirectString(itemNode, "");
-                if (!text.empty()) p.items.push_back(text);
+                WidgetListItemSpec item;
+                item.text = getString(itemNode, "text", "");
+                if (item.text.empty()) item.text = getDirectString(itemNode, "");
+                item.id = getString(itemNode, "id", "");
+                item.enabled = getBool(itemNode, "enabled", true);
+                item.selected = getBool(itemNode, "selected", false);
+                item.current = getBool(itemNode, "current", false);
+                if (hasNode(itemNode, "backgroundColor")) {
+                    item.backgroundColor = parseColor(getString(itemNode, "backgroundColor", ""));
+                }
+                if (hasNode(itemNode, "textColor")) {
+                    item.textColor = parseColor(getString(itemNode, "textColor", ""));
+                }
+                if (hasNode(itemNode, "icon")) {
+                    std::string icon = getString(itemNode, "icon", "");
+                    if (!icon.empty()) item.icon = std::move(icon);
+                }
+                if (!item.text.empty()) p.listItems.push_back(std::move(item));
+            });
+        } else if (hasNode(node, "items")) {
+            p.items = splitComma(getString(node, "items", ""));
+        }
+        if (hasNode(node, "selectedIndex")) {
+            p.hasSelectedIndex = true;
+            p.selectedIndex = getInt(node, "selectedIndex", -1);
+        }
+    } else if (type == "ListDialog" || type == "ChoiceDialog") {
+        p.title = getString(node, "title", "");
+        p.prompt = getString(node, "prompt", "");
+        if (isArray(node, "items")) {
+            forEachInArray(node, "items", [this, &p](void* itemNode) {
+                WidgetListItemSpec item;
+                item.text = getString(itemNode, "text", "");
+                if (item.text.empty()) item.text = getDirectString(itemNode, "");
+                item.id = getString(itemNode, "id", "");
+                item.enabled = getBool(itemNode, "enabled", true);
+                item.current = getBool(itemNode, "current", false);
+                if (!item.text.empty()) p.listItems.push_back(std::move(item));
             });
         } else if (hasNode(node, "items")) {
             p.items = splitComma(getString(node, "items", ""));

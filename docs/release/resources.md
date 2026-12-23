@@ -133,6 +133,13 @@ Pięć gotowych motywów (funkcje `inline` w namespace `ThemePresets`):
 | `ThemePresets::createDarkTheme()` | Ciemny (dark mode) |
 | `ThemePresets::createHighContrastTheme()` | Wysoki kontrast: czarne tło, żółte akcenty, większe fonty |
 
+Wszystkie presety definiują też style `ComponentType::Canvas2D` (powierzchnia
+płótna) i `ComponentType::ListDialog` (powierzchnia dialogu wyboru listy) oraz
+ujednolicone style dialogów `DialogBox`/`FileDialog`/`FormDialog`/`ColorDialog`
+(tło, obramowanie, `fillColor`/`textColor` dla paska tytułu, `borderRadius`,
+`fontSize`). Dialogi i ich elementy nie mają zaszytych lokalnych kolorów —
+zmiana motywu (`setTheme`) odświeża je w locie.
+
 ```cpp
 manager.setTheme(ThemePresets::createDarkTheme());
 
@@ -237,6 +244,37 @@ Rozmiar okna (`Viewport`, niezmiennik NonZero) wstrzykiwany jest
 w konstruktorze — `GUIManager(renderer, Viewport{w, h})` — więc kotwice
 działają od startu bez żadnego wywołania inicjalizującego (`GUIContext`
 i `Window` robią to same).
+
+## ViewTransform
+
+Wspólna transformacja świata/widoku (w `sdl_gui.hpp`), używana przez
+`WorldView` i `Canvas2D`:
+
+```cpp
+struct ViewTransform {
+    float scale = 1.0f;
+    float offsetX = 0.0f;
+    float offsetY = 0.0f;
+
+    float effectiveScale() const noexcept;   // scale > 0 i skończone, inaczej 1.0
+    bool isIdentity() const noexcept;
+    SDL_FPoint worldToScreen(const SDL_FPoint& p) const noexcept;   // p * scale + offset
+    SDL_FPoint screenToWorld(const SDL_FPoint& p) const noexcept;   // (p - offset) / scale
+    SDL_FPoint apply(const SDL_FPoint& p) const noexcept;           // alias worldToScreen
+    SDL_FPoint inverse(const SDL_FPoint& p) const noexcept;         // alias screenToWorld
+    ViewTransform compose(const ViewTransform& child) const noexcept; // this(child(p))
+    ViewTransform inverted() const noexcept;                         // screen -> world
+};
+```
+
+Mapowanie: `screen = world * scale + {offsetX, offsetY}`. `scale <= 0` lub
+nieskończonego traktowane jest jako `1.0` przez `effectiveScale()`.
+`WorldView::getViewTransform()` dla kamery `(camX, camY)` i zoomu `z` zwraca
+`{z, -camX * z, -camY * z}` (przy `z == 1`: `screen = world - camera`).
+`Canvas2D::setViewTransform()` ustawia bazową transformację komend
+(`screen = ViewTransform(localTransform(p))`). `ViewTransform` ma jedną
+wspólną skalę dla obu osi (bez rotacji); `compose(child)` aplikuje `child`
+przed `this`.
 
 ## SDLApp
 

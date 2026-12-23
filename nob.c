@@ -1104,6 +1104,8 @@ static const char * hpp_order[] = {
     "src/text_editable.hpp",
     "src/text_input.hpp",
     "src/canvas.hpp",
+    "src/view_transform.hpp",
+    "src/canvas2d.hpp",
     "src/cursor.hpp",
     "src/animated_image.hpp",
     "src/image.hpp",
@@ -1137,6 +1139,7 @@ static const char * hpp_order[] = {
     "src/composite/message_box.hpp",
     "src/composite/file_dialog.hpp",
     "src/composite/color_dialog.hpp",
+    "src/composite/list_dialog.hpp",
 };
 
 static const char * includes_to_remove[] = {
@@ -1167,6 +1170,8 @@ static const char * includes_to_remove[] = {
     "#include \"range_slider.hpp\"",
     "#include \"text_input.hpp\"",
     "#include \"canvas.hpp\"",
+    "#include \"view_transform.hpp\"",
+    "#include \"canvas2d.hpp\"",
     "#include \"cursor.hpp\"",
     "#include \"animated_image.hpp\"",
     "#include \"image.hpp\"",
@@ -1232,6 +1237,9 @@ static const char * includes_to_remove[] = {
     "#include \"composite/modal_dialog.hpp\"",
     "#include \"composite/color_dialog.hpp\"",
     "#include \"composite/form_dialog.hpp\"",
+    "#include \"composite/list_dialog.hpp\"",
+    "#include \"list_dialog.hpp\"",
+    "#include \"../list_dialog.hpp\"",
     "#include \"color_dialog.hpp\"",
     "#include \"modal_dialog.hpp\"",
     "#include \"file_dialog.hpp\"",

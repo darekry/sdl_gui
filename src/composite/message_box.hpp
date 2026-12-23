@@ -107,8 +107,10 @@ public:
 
 private:
     /// Calculates the dialog width based on the text
-    static int calculateWidth(std::string_view message, int minWidth = 300, int maxWidth = 600);
-    
-    /// Calculates the dialog height based on the text
-    static int calculateHeight(std::string_view message, int minHeight = 100, int maxHeight = 300);
+    static int calculateWidth(GUIManager& manager, std::string_view message,
+                              int minWidth = 300, int maxWidth = 600);
+
+    /// Calculates the dialog height based on the text wrapped to width
+    static int calculateHeight(GUIManager& manager, std::string_view message,
+                               int width, int minHeight = 100, int maxHeight = 300);
 };

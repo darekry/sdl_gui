@@ -19,7 +19,10 @@
 #include "../src/scroll_area.hpp"
 #include "../src/image.hpp"
 #include "../src/menu_bar.hpp"
+#include "../src/canvas2d.hpp"
+#include "../src/text_area.hpp"
 #include "../src/menu_item.hpp"
+#include "../src/composite/list_dialog.hpp"
 
 #include <string>
 
@@ -129,6 +132,179 @@ TEST_CASE("LayoutParser - widget types", "[layout_parser][widgets]") {
         REQUIRE(w->getScaleMode() == Image::ScaleMode::Stretch);
         REQUIRE(w->isNearestScaling());
         REQUIRE_FALSE(w->hasImage());
+    }
+
+    SECTION("label wrap props") {
+        auto* w = dynamic_cast<Label*>(children[10].get());
+        REQUIRE(w != nullptr);
+        REQUIRE(w->getText() == "Wrapped label");
+        REQUIRE(w->getWrapWidth() == 120);
+        REQUIRE_FALSE(w->isAutoHeight());
+    }
+
+    SECTION("text area theme font and scrollbar props") {
+        auto* w = dynamic_cast<TextArea*>(children[11].get());
+        REQUIRE(w != nullptr);
+        REQUIRE_FALSE(w->isScrollbarVisible());
+    }
+
+    SECTION("list view item metadata") {
+        auto* w = dynamic_cast<ListView*>(children[12].get());
+        REQUIRE(w != nullptr);
+        REQUIRE(w->getItemCount() == 3);
+        REQUIRE(w->getItem(0) == "plain");
+        REQUIRE(w->getItem(1) == "disabled");
+        REQUIRE(w->getItem(2) == "current");
+
+        const RowMetadata first = w->getRowMetadata(0);
+        REQUIRE(first.id.empty());
+        REQUIRE(first.enabled);
+        REQUIRE_FALSE(first.backgroundColor.has_value());
+
+        const RowMetadata second = w->getRowMetadata(1);
+        REQUIRE(second.id == "row2");
+        REQUIRE_FALSE(second.enabled);
+        REQUIRE(second.backgroundColor == SDL_Color{17, 34, 51, 255});
+        REQUIRE(second.textColor == SDL_Color{68, 85, 102, 255});
+        REQUIRE(second.icon == std::optional<std::string>{"star"});
+
+        REQUIRE(w->getSelectedRow() == 2u);
+        const RowMetadata third = w->getRowMetadata(2);
+        REQUIRE(third.id == "row3");
+        REQUIRE(third.current);
+        REQUIRE(third.selected);
+    }
+
+    SECTION("canvas2d with panel-like style and children") {
+        auto* w = dynamic_cast<Canvas2D*>(children[13].get());
+        REQUIRE(w != nullptr);
+        REQUIRE(w->getID() == "canvas2d");
+        const Style style = w->getComposedStyle(ElementState::Normal);
+        REQUIRE(style.backgroundColor == SDL_Color{16, 32, 48, 255});
+        REQUIRE(style.borderWidth == 2);
+        REQUIRE(w->getChildren().size() == 1);
+        auto* child = dynamic_cast<Label*>(w->getChildren()[0].get());
+        REQUIRE(child != nullptr);
+        REQUIRE(child->getID() == "canvas_label");
+        REQUIRE(child->getText() == "inside");
+    }
+
+    SECTION("string grid rows metadata") {
+        auto* w = dynamic_cast<StringGrid*>(children[14].get());
+        REQUIRE(w != nullptr);
+        REQUIRE(w->getRowCount() == 2);
+        REQUIRE(w->getColumnCount() == 2);
+        REQUIRE(w->getCellText(0, 0) == "a");
+        REQUIRE(w->getCellText(0, 1) == "b");
+        REQUIRE(w->getCellText(1, 0) == "c");
+        REQUIRE(w->getCellText(1, 1) == "d");
+
+        const RowMetadata first = w->getRowMetadata(0);
+        REQUIRE(first.id == "r1");
+        REQUIRE(first.enabled);
+        REQUIRE(w->getSelectedCell() == std::optional<CellCoord>{CellCoord{0, 0}});
+        REQUIRE(w->isRowCurrent(0));
+
+        const RowMetadata second = w->getRowMetadata(1);
+        REQUIRE(second.id == "r2");
+        REQUIRE_FALSE(second.enabled);
+        REQUIRE(second.backgroundColor == SDL_Color{1, 2, 3, 255});
+        REQUIRE(second.textColor == SDL_Color{4, 5, 6, 255});
+        REQUIRE(second.icon == std::optional<std::string>{"ico"});
+    }
+
+    SECTION("list dialog title, prompt and items") {
+        auto* w = dynamic_cast<ListDialog*>(children[15].get());
+        REQUIRE(w != nullptr);
+        REQUIRE(w->getID() == "choice_dialog");
+        REQUIRE(w->getTitle() == "Choose");
+        REQUIRE(w->getPrompt() == "Pick one");
+        REQUIRE(w->getWidth() == 420);
+        REQUIRE(w->getHeight() == 280);
+        REQUIRE(w->getItems().size() == 3);
+        REQUIRE(w->getItems()[0].text == "plain");
+        REQUIRE(w->getItems()[0].id.empty());
+        REQUIRE(w->getItems()[0].enabled);
+        REQUIRE(w->getItems()[1].id == "ld2");
+        REQUIRE(w->getItems()[1].text == "disabled");
+        REQUIRE_FALSE(w->getItems()[1].enabled);
+        REQUIRE(w->getItems()[2].id == "ld3");
+        REQUIRE(w->getItems()[2].text == "current");
+        REQUIRE(w->getSelectedIndex() == std::optional<size_t>{2});
+        REQUIRE(w->getSelectedId() == std::optional<std::string>{"ld3"});
+    }
+}
+
+TEST_CASE("LayoutParser - new props in XML", "[layout_parser][widgets][xml]") {
+    TestHelper helper;
+    GUIManager& manager = helper.getManager();
+    SGMLParser parser(manager);
+
+    auto root = parser.loadLayout("tests/data/widget_features.xml");
+    REQUIRE(root != nullptr);
+    const auto& children = root->getChildren();
+    REQUIRE(children.size() == 5);
+
+    SECTION("label wrap props") {
+        auto* w = dynamic_cast<Label*>(children[0].get());
+        REQUIRE(w != nullptr);
+        REQUIRE(w->getText() == "Wrap me");
+        REQUIRE(w->getWrapWidth() == 90);
+        REQUIRE_FALSE(w->isAutoHeight());
+    }
+
+    SECTION("text area theme font alias and scrollbar") {
+        auto* w = dynamic_cast<TextArea*>(children[1].get());
+        REQUIRE(w != nullptr);
+        REQUIRE_FALSE(w->isScrollbarVisible());
+    }
+
+    SECTION("list view string and object items") {
+        auto* w = dynamic_cast<ListView*>(children[2].get());
+        REQUIRE(w != nullptr);
+        REQUIRE(w->getItemCount() == 3);
+        REQUIRE(w->getItem(0) == "plain");
+        REQUIRE(w->getItem(1) == "disabled");
+        REQUIRE(w->getItem(2) == "current");
+
+        const RowMetadata second = w->getRowMetadata(1);
+        REQUIRE(second.id == "row2");
+        REQUIRE_FALSE(second.enabled);
+        REQUIRE(second.backgroundColor == SDL_Color{17, 34, 51, 255});
+        REQUIRE(second.textColor == SDL_Color{68, 85, 102, 255});
+        REQUIRE(second.icon == std::optional<std::string>{"star"});
+        REQUIRE(w->getSelectedRow() == 2u);
+        REQUIRE(w->getRowMetadata(2).current);
+    }
+
+    SECTION("canvas2d style and child") {
+        auto* w = dynamic_cast<Canvas2D*>(children[3].get());
+        REQUIRE(w != nullptr);
+        const Style style = w->getComposedStyle(ElementState::Normal);
+        REQUIRE(style.backgroundColor == SDL_Color{16, 32, 48, 255});
+        REQUIRE(style.borderWidth == 2);
+        REQUIRE(w->getChildren().size() == 1);
+        auto* child = dynamic_cast<Label*>(w->getChildren()[0].get());
+        REQUIRE(child != nullptr);
+        REQUIRE(child->getWrapWidth() == 80);
+        REQUIRE_FALSE(child->isAutoHeight());
+    }
+
+    SECTION("list dialog props and item metadata") {
+        auto* w = dynamic_cast<ListDialog*>(children[4].get());
+        REQUIRE(w != nullptr);
+        REQUIRE(w->getID() == "choice_dialog");
+        REQUIRE(w->getTitle() == "XML Choice");
+        REQUIRE(w->getPrompt() == "XML prompt");
+        REQUIRE(w->getItems().size() == 3);
+        REQUIRE(w->getItems()[0].text == "first");
+        REQUIRE(w->getItems()[0].enabled);
+        REQUIRE(w->getItems()[1].id == "x2");
+        REQUIRE_FALSE(w->getItems()[1].enabled);
+        REQUIRE(w->getItems()[2].id == "x3");
+        REQUIRE(w->getItems()[2].current);
+        REQUIRE(w->getSelectedIndex() == std::optional<size_t>{2});
+        REQUIRE(w->getSelectedId() == std::optional<std::string>{"x3"});
     }
 }
 

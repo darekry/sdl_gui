@@ -608,10 +608,21 @@ kliknięciu lub Esc (traktowany jako dismissal).
 | `sdlgui_file_dialog_callback_t` | `void (*)(sdlgui_element_t element, const char* path, void* userdata)` | FileDialog — **path ważny tylko w trakcie callbacka** |
 | `sdlgui_color_dialog_callback_t` | `void (*)(sdlgui_element_t element, SDL_Color color, void* userdata)` | ColorDialog (tylko OK) |
 | `sdlgui_simple_callback_t` | `void (*)(void* userdata)` | MessageBox info/error/warning/custom/question |
+| `sdlgui_grid_cell_id_callback_t` | `void (*)(sdlgui_element_t element, size_t row, size_t col, const char* id, void* userdata)` | StringGrid klik/podwójny klik/aktywacja z `WithId` — **id ważne tylko w trakcie callbacka** |
+| `sdlgui_grid_edit_callback_t` | `void (*)(sdlgui_element_t element, size_t row, size_t col, const char* text, void* userdata)` | StringGrid zakończona edycja komórki — **text ważny tylko w trakcie callbacka** |
+| `sdlgui_grid_edit_id_callback_t` | `void (*)(sdlgui_element_t element, size_t row, size_t col, const char* text, const char* id, void* userdata)` | StringGrid edycja z id wiersza — **text/id tylko w trakcie callbacka** |
+| `sdlgui_grid_selection_callback_t` | `void (*)(sdlgui_element_t element, size_t start_row, size_t start_col, size_t end_row, size_t end_col, void* userdata)` | StringGrid zmiana zaznaczenia (zakres) |
+| `sdlgui_grid_selection_id_callback_t` | `void (*)(..., size_t start_row, size_t start_col, size_t end_row, size_t end_col, const char* id, void* userdata)` | StringGrid zmiana zaznaczenia z id wiersza — **id tylko w trakcie callbacka** |
+| `sdlgui_grid_cell_draw_hook_t` | `void (*)(sdlgui_element_t element, SDL_Renderer* renderer, size_t row, size_t col, const sdlgui_rect_t* rect, void* userdata)` | StringGrid hook rysowania komórki (rect = komórka w koordynatach okna, po tle/tekście przed nakładką zaznaczenia) |
+| `sdlgui_row_id_callback_t` | `void (*)(sdlgui_element_t element, size_t row, const char* id, void* userdata)` | ListView callbacki `*WithId` — **id ważne tylko w trakcie callbacka** |
+| `sdlgui_list_dialog_select_callback_t` | `void (*)(sdlgui_element_t element, const char* id, size_t index, void* userdata)` | ListDialog `on_select`/`on_selection_change` — **id ważne tylko w trakcie callbacka** |
+| `sdlgui_pointer_callback_t` | `int (*)(sdlgui_element_t element, const sdlgui_pointer_event_t* event, void* userdata)` | Pointer/drag elementu; `1` konsumuje, `0` kontynuuje (hover: wynik ignorowany) |
 
 Wzorzec ustawiania: `sdlgui_<widget>_set_on_<event>(element, cb, userdata)` —
 `userdata` jest dowolnym wskaźnikiem przekazywanym z powrotem do callbacka
-(może być `NULL`).
+(może być `NULL`). `cb == NULL` czyści callback. W callbackach z `id`/`text`
+wskaźniki są ważne **tylko podczas wywołania** (wewnętrzne kopie tymczasowe) —
+skopiuj string, jeśli ma przetrwać callback.
 
 ## Ownership i czas życia uchwytów
 
@@ -625,10 +636,22 @@ Wzorzec ustawiania: `sdlgui_<widget>_set_on_<event>(element, cb, userdata)` —
   GUIManagera, nie jest top-level w `m_elements`). Kolejne
   `sdlgui_cursor_create` zastępuje i niszczy poprzedni.
 - **Dialogi**: fabryki `sdlgui_dialog_box_*`, `sdlgui_file_dialog_*`,
-  `sdlgui_color_dialog_*` i `sdlgui_message_box_*` tworzą top-level overlay
-  (własność GUIManagera, brak parametru `parent`). `sdlgui_dialog_close()`
-  oznacza do usunięcia (wykonane przez `sdlgui_cleanup()`); po zamknięciu +
+  `sdlgui_color_dialog_*`, `sdlgui_list_dialog_*`/`sdlgui_choice_dialog_create`
+  i `sdlgui_message_box_*` tworzą top-level overlay (własność GUIManagera,
+  brak parametru `parent`; centrują w viewporcie i dodają do managera już przy
+  zwrocie). `sdlgui_dialog_close()`/`sdlgui_dialog_close_with_result()`
+  oznaczają do usunięcia (wykonane przez `sdlgui_cleanup()`); po zamknięciu +
   cleanup uchwyt staje się dangling jak każdy inny.
+- **WorldView — zawartość Canvas2D**: `sdlgui_world_view_create_canvas_content`
+  tworzy `Canvas2D` będący własnością widoku (jako dziecko przycinanego
+  viewportu); `sdlgui_world_view_get_canvas_content` zwraca ten uchwyt (lub
+  `NULL`). Nie oznaczaj go do usunięcia osobno i nie traktuj jako top-level —
+  powtórne `create_canvas_content` zwraca ten sam canvas.
+- **ListDialog/ChoiceDialog**: fabryka dodaje dialog jako top-level i ustawia
+  fokus na `ListView`; `sdlgui_list_dialog_confirm`/`sdlgui_dialog_close`
+  zamykają go (`cleanup()` usuwa element). Wynik czytaj z
+  `sdlgui_list_dialog_get_selected_index`/`get_selected_id` lub (dla
+  dziedziczonego `ModalDialog`) przed `cleanup()`.
 - Uchwyt elementu jest surowym wskaźnikiem. Staje się **dangling** po:
   `sdlgui_element_mark_for_deletion()` + `sdlgui_cleanup()`, po
   `sdlgui_destroy()` oraz po zniszczeniu rodzica.
@@ -642,10 +665,12 @@ Wzorzec ustawiania: `sdlgui_<widget>_set_on_<event>(element, cb, userdata)` —
   w, h)` buduje widget po nazwie przez współdzielony rejestr fabryki
   (`Panel`, `Button`, `Label`, `Checkbox`, `RadioButton`, `RadioGroup`,
   `Slider`, `RangeSlider`, `StringGrid`, `ListView`, `TextInput`,
-  `TextArea`, `ComboBox`, `TabControl`, `AnimatedImage`, `Canvas`,
-  `ProgressBar`, `ScrollArea`, `ArcContainer`; nieznany typ = `NULL` +
-  błąd). Widget powstaje z domyślnymi propsami — konfiguracja dalej
-  przez API typowe dla danego typu.
+  `TextArea`, `ComboBox`, `TabControl`, `AnimatedImage`, `Image`, `Canvas`,
+  `Canvas2D`, `ProgressBar`, `ScrollArea`, `WorldView`, `ArcContainer`,
+  `MenuBar`, `ListDialog`/`ChoiceDialog`; nieznany typ = `NULL` + błąd).
+  Widget powstaje z domyślnymi propsami — konfiguracja dalej przez API
+  typowe dla danego typu. `ListDialog`/`ChoiceDialog` jest dialogiem
+  modalnym — twórz go jako top-level (`parent = NULL`).
 
 ## Zwracane stringi
 
@@ -662,19 +687,31 @@ Funkcje zwracające `const char*` dają wskaźnik do wewnętrznego `std::string`
 | `sdlgui_string_grid_get_cell` | do modyfikacji/wyczyszczenia komórki |
 | `sdlgui_element_get_id` | do następnej modyfikacji ID |
 | `sdlgui_element_get_type` | stały (nazwa typu) |
+| `sdlgui_text_area_get_font_path` | kopia thread-local; ważna do następnego wywołania gettera fontu na tym wątku (`""` przy błędzie) |
+| `sdlgui_string_grid_get_row_id` | kopia thread-local; ważna do następnego wywołania gettera id wiersza na tym wątku |
+| `sdlgui_list_view_get_item_id` | kopia thread-local; ważna do następnego wywołania gettera id itemu na tym wątku |
+| `sdlgui_list_dialog_get_title` / `get_prompt` | kopia thread-local; ważna do następnego wywołania odpowiedniego gettera na tym wątku (`""` przy błędzie) |
+| `sdlgui_list_dialog_get_selected_id` | kopia thread-local; ważna do następnego wywołania gettera id na tym wątku; `NULL` gdy brak wyboru |
+| `sdlgui_row_meta_t.id` / `.icon` (gettery meta) | kopia thread-local; ważna do następnego wywołania gettera metadata na tym wątku (`NULL` gdy puste) |
+| `sdlgui_cell_meta_t.icon` (getter) | jak wyżej (`NULL` gdy puste) |
 | `text` w `sdlgui_index_text_callback_t` | tylko w trakcie callbacka |
+| `id` w callbackach `*_with_id` / `sdlgui_grid_cell_id_callback_t` / `sdlgui_row_id_callback_t` / `sdlgui_list_dialog_select_callback_t` | tylko w trakcie callbacka |
+| `text` w `sdlgui_grid_edit_callback_t` / `sdlgui_grid_edit_id_callback_t` | tylko w trakcie callbacka |
 
 Nie zapisuj tych wskaźników na później — skopiuj string, jeśli ma przetrwać
 kolejną operację. Bezpieczna alternatywa: warianty `*_buf` kopiujące do
 bufora wywołującego (NUL-terminowane, obcinane przy za małym buforze,
 zwracają liczbę bajtów bez NUL-a):
 
-- `sdlgui_label_get_text_buf`, `sdlgui_text_input_get_text_buf`,
-  `sdlgui_text_area_get_text_buf`
-- `sdlgui_list_view_get_item_text_buf`,
-  `sdlgui_combo_box_get_item_text_buf`
-- `sdlgui_file_dialog_get_current_path_buf`,
-  `sdlgui_file_dialog_get_selected_file_buf`
+- `sdlgui_label_get_text_buf()`, `sdlgui_text_input_get_text_buf()`,
+  `sdlgui_text_area_get_text_buf()`, `sdlgui_text_area_get_font_path_buf()`
+- `sdlgui_list_view_get_item_text_buf()`, `sdlgui_list_view_get_item_id_buf()`,
+  `sdlgui_combo_box_get_item_text_buf()`
+- `sdlgui_string_grid_get_row_id_buf()`
+- `sdlgui_list_dialog_get_title_buf()`, `sdlgui_list_dialog_get_prompt_buf()`,
+  `sdlgui_list_dialog_get_selected_id_buf()`
+- `sdlgui_file_dialog_get_current_path_buf()`,
+  `sdlgui_file_dialog_get_selected_file_buf()`
 
 ## Kompilacja i linkowanie
 
@@ -869,7 +906,7 @@ nie używa cache'u; rotacja + hook to udokumentowane ograniczenie.
 `cancel_result`, `frame_cb`, `event_filter`, `userdata`. Runner pompuje
 `SDL_PollEvent` → `process_event` → `update` → `cleanup` → render/present aż
 do zamknięcia dialogu; wynik jest kopiowany **przed** `cleanup()`. Działa
-też z `sdlgui_attach`.
+też z `sdlgui_attach()`.
 
 ### MenuList
 
@@ -899,3 +936,411 @@ też z `sdlgui_attach`.
 
 `locked` nadal wygrywa: zablokowany input nie woła `on_key` i nie przyjmuje
 wpisywania.
+
+### Label: zawijanie, auto-wysokość i preferred size
+
+| Funkcja | Opis |
+|---------|------|
+| `void sdlgui_label_set_wrap_width(sdlgui_element_t e, int wrap_width)` | Zawijanie do `wrap_width` px; `<= 0` wyłącza. Przelicza rozmiar |
+| `int sdlgui_label_get_wrap_width(sdlgui_element_t e)` | Bieżąca szerokość zawijania (`0` = brak/nieustawiona) |
+| `void sdlgui_label_set_auto_height(sdlgui_element_t e, int enabled)` | Auto-wysokość zawijanego labela (domyślnie włączona) |
+| `int sdlgui_label_is_auto_height(sdlgui_element_t e)` | `1` gdy auto-wysokość włączona |
+| `int sdlgui_label_get_preferred_size(sdlgui_element_t e, int max_width, int* out_w, int* out_h)` | Czysty pomiar (bez mutacji): `max_width > 0` dodaje ograniczenie zawijania; `<= 0` bez ograniczenia; `out_*` mogą być `NULL`. `1` = sukces (wymiary), `0` = błąd (zera + `last_error`) |
+
+`set_wrap_width`/`set_auto_height` wpływają na rozmiar i cache labela;
+`get_preferred_size` używa tych samych reguł co rysowanie, ale nie zmienia
+stanu widgetu.
+
+### TextArea: font motywu, pasek przewijania i gettery fontu
+
+| Funkcja | Opis |
+|---------|------|
+| `sdlgui_element_t sdlgui_text_area_create_theme(sdlgui_t gui, sdlgui_element_t parent, int x, int y, int w, int h)` | Wariant z fontem z composed style/motywu (rozwiązywany dynamicznie, fallback do fontu motywu) |
+| `void sdlgui_text_area_set_scrollbar_visible(sdlgui_element_t e, int visible)` | `1` wymusza pionowy pasek, `0` wyłącza (domyślnie auto przy overflow) |
+| `int sdlgui_text_area_is_scrollbar_visible(sdlgui_element_t e)` | Czy pasek jest aktualnie widoczny |
+| `int sdlgui_text_area_get_scroll_range(sdlgui_element_t e)` | Maksymalne przesunięcie w pikselach (`0` gdy treść się mieści) |
+| `int sdlgui_text_area_get_scroll_offset(sdlgui_element_t e)` | Bieżące przesunięcie pionowe |
+| `void sdlgui_text_area_set_scroll_offset(sdlgui_element_t e, int offset)` | Ustawia przesunięcie (clamp do `0..range`) |
+| `void sdlgui_text_area_get_scrollbar_track_rect(sdlgui_element_t e, sdlgui_rect_t* out)` | Geometryczny prostokąt toru paska w koordynatach lokalnych widgetu |
+| `void sdlgui_text_area_get_scrollbar_thumb_rect(sdlgui_element_t e, sdlgui_rect_t* out)` | Geometryczny prostokąt uchwytu w koordynatach lokalnych widgetu |
+| `const char* sdlgui_text_area_get_font_path(sdlgui_element_t e)` | Efektywna ścieżka fontu (kopia thread-local, `""` przy błędzie) |
+| `size_t sdlgui_text_area_get_font_path_buf(sdlgui_element_t e, char* buf, size_t buf_len)` | Jw. do bufora wywołującego |
+| `int sdlgui_text_area_get_font_size(sdlgui_element_t e)` | Efektywny rozmiar fontu w pikselach |
+
+Istniejące `sdlgui_text_area_create(..., font_path, font_size)` nadal przyjmuje
+jawny font; wariant `_create_theme` nie ma parametrów fontu. `setScrollbarVisible(true)`
+wymusza pasek także bez overflow; powrót do trybu auto nie jest dostępny.
+
+### StringGrid / ListView: wiersze, metadata i callbacki
+
+```c
+typedef struct {
+    const char* id;
+    int enabled;
+    int selected;
+    int current;
+    int has_background;
+    SDL_Color background;
+    int has_text_color;
+    SDL_Color text_color;
+    const char* icon;
+} sdlgui_row_meta_t;
+
+typedef struct {
+    const char* const* cells;
+    size_t cell_count;
+    sdlgui_row_meta_t meta;
+} sdlgui_grid_row_t;
+
+typedef struct {
+    const char* text;
+    sdlgui_row_meta_t meta;
+} sdlgui_list_view_item_t;
+
+typedef struct {
+    int has_background;
+    SDL_Color background;
+    int has_text_color;
+    SDL_Color text_color;
+    const char* icon;
+} sdlgui_cell_meta_t;
+```
+
+Konwencje metadata: `id`/`icon` `NULL` lub `""` czyści (C API jawnie ustawia
+puste id wiersza); `enabled` jest brane dosłownie — **`0` wyłącza wiersz**,
+więc struktury zerowane trzeba wypełnić `enabled = 1` dla zwykłych wierszy
+(`meta == NULL` daje domyślne `enabled = 1`); kolory działają tylko gdy
+`has_background`/`has_text_color` są różne od zera; `text` `NULL`/`""` →
+pusty. Stringi są kopiowane przy zapisie. Gettery `*_meta` zwracają `id`/`icon`
+jako kopie thread-local (ważne do następnego wywołania gettera metadata na tym
+wątku; `NULL` gdy puste).
+
+#### StringGrid — wiersze zbiorczo
+
+| Funkcja | Opis |
+|---------|------|
+| `void sdlgui_string_grid_set_rows(sdlgui_element_t e, const sdlgui_grid_row_t* rows, size_t row_count)` | Zastępuje wszystkie wiersze (teksty + metadata); liczba kolumn rośnie do najszerszego wiersza (nie maleje); `meta` zerowane/null = defaults |
+| `void sdlgui_string_grid_set_row(sdlgui_element_t e, size_t row, const char* const* cells, size_t cell_count, const sdlgui_row_meta_t* meta)` | Nadpisuje komórki i metadata istniejącego wiersza (`meta == NULL` = defaults z `enabled=1`; puste `id`/`icon` czyści) |
+| `void sdlgui_string_grid_insert_row(sdlgui_element_t e, size_t row, const char* const* cells, size_t cell_count, const sdlgui_row_meta_t* meta)` | Wstawia wiersz na pozycji `row` (poza zakresem = na końcu) |
+| `void sdlgui_string_grid_remove_row(sdlgui_element_t e, size_t row)` | Usuwa wiersz i jego metadata (koryguje zaznaczenie) |
+
+`cells` musi być nie-`NULL` gdy `cell_count > 0` (inaczej błąd w
+`last_error` i brak zmiany). `selected`/`current` w metadata zaznaczają wiersz
+przy zapisie (`set_rows`/`set_row`/`insert_row`).
+
+#### StringGrid — metadata wierszy i komórek
+
+| Funkcja | Opis |
+|---------|------|
+| `void sdlgui_string_grid_set_row_meta(e, size_t row, const sdlgui_row_meta_t* meta)` | Ustawia pełne metadata wiersza (puste `id`/`icon` czyści; `meta == NULL` = defaults z `enabled=1`) |
+| `int sdlgui_string_grid_get_row_meta(e, size_t row, sdlgui_row_meta_t* out)` | `1` = wypełnione, `0` = błąd/zły indeks/`NULL` |
+| `void sdlgui_string_grid_set_row_id(e, size_t row, const char* id)` | Identyfikator wiersza dla callbacków `WithId` |
+| `const char* sdlgui_string_grid_get_row_id(e, size_t row)` | Kopia thread-local (`""` przy błędzie) |
+| `size_t sdlgui_string_grid_get_row_id_buf(e, size_t row, char* buf, size_t buf_len)` | Jw. do bufora |
+| `void sdlgui_string_grid_set_row_enabled(e, size_t row, int enabled)` / `int sdlgui_string_grid_is_row_enabled(e, size_t row)` | Włącz/wyłącz wiersz (wyłączenie zaznaczonego czyści zaznaczenie) |
+| `void sdlgui_string_grid_set_row_selected(e, size_t row, int selected)` / `int sdlgui_string_grid_is_row_selected(e, size_t row)` | Zaznaczenie wiersza (respektuje `enabled`) |
+| `void sdlgui_string_grid_set_current_row(e, size_t row)` / `int sdlgui_string_grid_is_row_current(e, size_t row)` | Bieżący/aktywny wiersz |
+| `void sdlgui_string_grid_set_row_background_color(e, size_t row, int has_color, SDL_Color color)` | Tło wiersza; `has_color == 0` czyści override |
+| `void sdlgui_string_grid_set_row_text_color(e, size_t row, int has_color, SDL_Color color)` | Kolor tekstu wiersza; `0` czyści |
+| `void sdlgui_string_grid_set_row_icon(e, size_t row, const char* icon)` | Ikona wiersza (`NULL`/`""` czyści) |
+| `void sdlgui_string_grid_set_cell_meta(e, size_t row, size_t col, const sdlgui_cell_meta_t* meta)` | Pełne metadata komórki |
+| `int sdlgui_string_grid_get_cell_meta(e, size_t row, size_t col, sdlgui_cell_meta_t* out)` | `1` = wypełnione, `0` = błąd/zły indeks/`NULL` |
+| `void sdlgui_string_grid_set_cell_background_color(e, size_t row, size_t col, int has_color, SDL_Color color)` / `void sdlgui_string_grid_set_cell_text_color(e, size_t row, size_t col, int has_color, SDL_Color color)` | Kolor komórki; `0` czyści |
+| `void sdlgui_string_grid_set_cell_icon(e, size_t row, size_t col, const char* icon)` | Ikona komórki (`NULL`/`""` czyści) |
+
+#### StringGrid — callbacki i hook rysowania
+
+| Funkcja | Opis |
+|---------|------|
+| `void sdlgui_string_grid_set_on_cell_click_with_id(e, sdlgui_grid_cell_id_callback_t cb, void* userdata)` | Kliknięcie komórki z `id` wiersza |
+| `void sdlgui_string_grid_set_on_cell_double_click_with_id(e, sdlgui_grid_cell_id_callback_t cb, void* userdata)` | Dwuklik komórki z `id` wiersza |
+| `void sdlgui_string_grid_set_on_cell_edit(e, sdlgui_grid_edit_callback_t cb, void* userdata)` | Zakończona edycja komórki (`text` tylko w callbacku) |
+| `void sdlgui_string_grid_set_on_cell_edit_with_id(e, sdlgui_grid_edit_id_callback_t cb, void* userdata)` | Zakończona edycja z `id` wiersza |
+| `void sdlgui_string_grid_set_on_selection_change(e, sdlgui_grid_selection_callback_t cb, void* userdata)` | Zmiana zaznaczenia (zakres `start..end`) |
+| `void sdlgui_string_grid_set_on_selection_change_with_id(e, sdlgui_grid_selection_id_callback_t cb, void* userdata)` | Zmiana zaznaczenia z `id` wiersza |
+| `void sdlgui_string_grid_set_on_cell_activate(e, sdlgui_cell_callback_t cb, void* userdata)` | Aktywacja komórki (Enter/dwuklik) |
+| `void sdlgui_string_grid_set_on_cell_activate_with_id(e, sdlgui_grid_cell_id_callback_t cb, void* userdata)` | Aktywacja z `id` wiersza |
+| `void sdlgui_string_grid_set_cell_draw_hook(e, sdlgui_grid_cell_draw_hook_t hook, void* userdata)` | Hook rysowania komórki; `NULL` czyści |
+| `void sdlgui_string_grid_clear_cell_draw_hook(e)` | Usuwa hook |
+| `int sdlgui_string_grid_has_cell_draw_hook(e)` | `1` gdy hook ustawiony |
+
+Hook rysowania jest wołany dla każdej rysowanej komórki po tle i domyślnym
+tekście/ikonie, a przed nakładką zaznaczenia; clip obszaru komórek jest już
+aktywny, a `rect` komórki jest przycięty do komórki (koordynaty okna, w
+`StringGrid` rysowanym direct). Może dorysować nakładkę lub dekorację.
+
+#### ListView — itemy i zaznaczenie
+
+| Funkcja | Opis |
+|---------|------|
+| `void sdlgui_list_view_add_item_ex(e, const sdlgui_list_view_item_t* item)` | Dopisuje item (tekst + metadata; `item == NULL` = pusty/defaults) |
+| `void sdlgui_list_view_insert_item_ex(e, size_t index, const sdlgui_list_view_item_t* item)` | Wstawia item na pozycji (poza zakresem = koniec) |
+| `void sdlgui_list_view_update_item(e, size_t index, const sdlgui_list_view_item_t* item)` | Zastępuje tekst i metadata istniejącego itemu |
+| `void sdlgui_list_view_set_item_meta(e, size_t index, const sdlgui_row_meta_t* meta)` | Zastępuje metadata (puste id/icon czyści) |
+| `void sdlgui_list_view_set_items(e, const sdlgui_list_view_item_t* items, size_t count)` | Zastępuje całą listę; `items == NULL` przy `count > 0` → błąd |
+| `void sdlgui_list_view_set_item_enabled(e, size_t index, int enabled)` / `int sdlgui_list_view_is_item_enabled(e, size_t index)` | Włącz/wyłącz item |
+| `void sdlgui_list_view_set_item_id(e, size_t index, const char* id)` | Identyfikator itemu |
+| `const char* sdlgui_list_view_get_item_id(e, size_t index)` | Kopia thread-local (`""` przy błędzie) |
+| `size_t sdlgui_list_view_get_item_id_buf(e, size_t index, char* buf, size_t buf_len)` | Jw. do bufora |
+| `void sdlgui_list_view_set_current_item(e, size_t index)` / `int sdlgui_list_view_is_item_current(e, size_t index)` | Bieżący item |
+| `void sdlgui_list_view_set_item_background_color(e, size_t index, int has_color, SDL_Color color)` / `void sdlgui_list_view_set_item_text_color(e, size_t index, int has_color, SDL_Color color)` | Kolor itemu; `0` czyści |
+| `void sdlgui_list_view_set_item_icon(e, size_t index, const char* icon)` | Ikona itemu (`NULL`/`""` czyści) |
+| `void sdlgui_list_view_set_selected_row(e, size_t row)` | Programowe zaznaczenie wiersza (respektuje `enabled`) |
+| `int sdlgui_list_view_get_selected_row(e)` | Zaznaczony wiersz lub `-1` |
+| `void sdlgui_list_view_clear_selection(e)` | Czyści zaznaczenie |
+
+`selected`/`current` w metadata zaznaczają item przy `add_item_ex`/`insert_item_ex`/
+`update_item`/`set_item_meta`/`set_items`.
+
+#### ListView — callbacki
+
+| Funkcja | Opis |
+|---------|------|
+| `void sdlgui_list_view_set_on_row_activate(e, sdlgui_size_callback_t cb, void* userdata)` | Aktywacja (dwuklik / Enter na zaznaczonym włączonym) |
+| `void sdlgui_list_view_set_on_row_click_with_id(e, sdlgui_row_id_callback_t cb, void* userdata)` | Kliknięcie wiersza z `id` |
+| `void sdlgui_list_view_set_on_row_double_click_with_id(e, sdlgui_row_id_callback_t cb, void* userdata)` | Dwuklik wiersza z `id` |
+| `void sdlgui_list_view_set_on_row_activate_with_id(e, sdlgui_row_id_callback_t cb, void* userdata)` | Aktywacja wiersza z `id` |
+| `void sdlgui_list_view_set_on_row_selection_change(e, sdlgui_size_callback_t cb, void* userdata)` | Zmiana zaznaczenia wiersza |
+| `void sdlgui_list_view_set_on_row_selection_change_with_id(e, sdlgui_row_id_callback_t cb, void* userdata)` | Zmiana zaznaczenia z `id` |
+
+Warianty `*WithId` są niezależne od zwykłych (można ustawić oba). Wiersze
+wyłączone są pomijane przez mysz, klawiaturę, typeahead i programowe
+zaznaczanie.
+
+### Canvas2D
+
+```c
+typedef struct {
+    float scale;
+    float offset_x;
+    float offset_y;
+} sdlgui_view_transform_t;
+```
+
+| Funkcja | Opis |
+|---------|------|
+| `sdlgui_element_t sdlgui_canvas2d_create(sdlgui_t gui, sdlgui_element_t parent, int x, int y, int w, int h)` | Tworzy `Canvas2D` (direct-render, retencjonowana lista komend) |
+| `void sdlgui_canvas2d_clear(sdlgui_element_t e)` | Czyści listę komend i oznacza brudną |
+| `size_t sdlgui_canvas2d_get_command_count(sdlgui_element_t e)` | Liczba komend |
+| `int sdlgui_canvas2d_has_commands(sdlgui_element_t e)` | Czy lista niepusta |
+| `void sdlgui_canvas2d_fill_rect(e, float x, float y, float w, float h, SDL_Color color, float opacity)` | Wypełniony prostokąt |
+| `void sdlgui_canvas2d_stroke_rect(e, float x, float y, float w, float h, SDL_Color color, float thickness, float opacity)` | Obramowanie prostokąta |
+| `void sdlgui_canvas2d_line(e, float x1, float y1, float x2, float y2, SDL_Color color, float thickness, float opacity)` | Odcinek |
+| `void sdlgui_canvas2d_polyline(e, const SDL_FPoint* points, size_t count, SDL_Color color, float thickness, int closed, float opacity)` | Łamana; punkty kopiowane, `points == NULL`/`count == 0` = no-op |
+| `void sdlgui_canvas2d_text(e, float x, float y, const char* text, SDL_Color color, int font_size, const char* font_path, float opacity)` | Tekst; `text == NULL` → `""`; `font_size <= 0`/`font_path == NULL`/`""` → styl motywu |
+| `void sdlgui_canvas2d_image(e, float x, float y, float w, float h, const char* path, float opacity)` | Obrazek z pliku (ścieżka ładowana leniwie przez `TextureManager`) |
+| `void sdlgui_canvas2d_push_clip(e, float x, float y, float w, float h)` / `void sdlgui_canvas2d_pop_clip(e)` | Stos clipów (transform-aware; zbędny pop = no-op) |
+| `void sdlgui_canvas2d_push_transform(e, float translate_x, float translate_y, float scale_x, float scale_y)` / `void sdlgui_canvas2d_pop_transform(e)` | Stos transformacji lokalnych |
+| `void sdlgui_canvas2d_set_on_paint(e, sdlgui_callback_t cb, void* userdata)` | Hook przebudowy listy, gdy brudna; `NULL` czyści |
+| `void sdlgui_canvas2d_set_on_rebuild(e, sdlgui_callback_t cb, void* userdata)` | Alias `set_on_paint` |
+| `void sdlgui_canvas2d_mark_dirty(e)` | Oznacza listę komend jako brudną (`onPaint` zostanie wywołany przy malowaniu) |
+| `int sdlgui_canvas2d_commands_dirty(e)` | `1` gdy lista brudna |
+| `void sdlgui_canvas2d_set_view_transform(e, float scale, float offset_x, float offset_y)` | Bazowa transformacja widoku: `screen = world * scale + offset` |
+| `void sdlgui_canvas2d_get_view_transform(e, sdlgui_view_transform_t* out)` | Bieżąca transformacja (przy błędzie identity `{1,0,0}`) |
+| `void sdlgui_canvas2d_clear_view_transform(e)` | Przywraca identity |
+
+`opacity` jest mnożone przez efektywne krycie widgetu; komendy `opacity <= 0`
+lub `color.a == 0` nic nie rysują. `set_view_transform` współdziała ze stosami
+clip/transform i grubością linii (skalowaną przez `scale`); tekst jest
+skalowaną teksturą (bez re-rasteryzacji). C API nie ma wariantu
+`canvas2d_image` z `SharedTexture` — tylko ścieżka pliku.
+
+### ListDialog / ChoiceDialog
+
+```c
+typedef struct {
+    const char* id;
+    const char* text;
+    int enabled;
+    int current;
+} sdlgui_list_dialog_item_t;
+
+typedef void (*sdlgui_list_dialog_select_callback_t)(sdlgui_element_t element,
+                                                     const char* id,
+                                                     size_t index,
+                                                     void* userdata);
+```
+
+| Funkcja | Opis |
+|---------|------|
+| `sdlgui_element_t sdlgui_list_dialog_create(sdlgui_t gui, const char* title, const char* prompt, const sdlgui_list_dialog_item_t* items, size_t item_count, int width, int height)` | Tworzy wycentrowany dialog, dodaje jako top-level overlay i ustawia fokus na liście. `title`/`prompt` `NULL` → `""`; `width`/`height <= 0` → `460x340`; `items == NULL` przy `item_count > 0` → `NULL` + błąd |
+| `sdlgui_element_t sdlgui_choice_dialog_create(...)` | Alias `sdlgui_list_dialog_create` (te same argumenty) |
+| `void sdlgui_list_dialog_set_title(e, const char* title)` / `const char* sdlgui_list_dialog_get_title(e)` / `size_t sdlgui_list_dialog_get_title_buf(e, char* buf, size_t buf_len)` | Tytuł; getter zwraca kopię thread-local (`""` przy błędzie) |
+| `void sdlgui_list_dialog_set_prompt(e, const char* prompt)` / `const char* sdlgui_list_dialog_get_prompt(e)` / `size_t sdlgui_list_dialog_get_prompt_buf(e, char* buf, size_t buf_len)` | Prompt; getter kopia thread-local |
+| `void sdlgui_list_dialog_set_items(e, const sdlgui_list_dialog_item_t* items, size_t item_count)` | Zastępuje pozycje (kopiuje stringi) |
+| `size_t sdlgui_list_dialog_get_item_count(e)` | Liczba pozycji |
+| `int sdlgui_list_dialog_get_selected_index(e)` | Indeks zaznaczonej/wybranej włączonej pozycji; `-1` gdy brak |
+| `const char* sdlgui_list_dialog_get_selected_id(e)` | Identyfikator zaznaczonej pozycji (kopia thread-local; `NULL` gdy brak/błąd) |
+| `size_t sdlgui_list_dialog_get_selected_id_buf(e, char* buf, size_t buf_len)` | Jw. do bufora |
+| `int sdlgui_list_dialog_set_selected_id(e, const char* id)` | Zaznacza pierwszą włączoną pozycję o id; `1`/`0` |
+| `int sdlgui_list_dialog_confirm(e)` | Potwierdza bieżący wybór (jak OK/Enter); `1` = potwierdzono i zamknięto, `0` = brak wybieralnej pozycji/nieotwarty |
+| `void sdlgui_list_dialog_set_button_labels(e, const char* ok_label, const char* cancel_label)` | Etykiety przycisków (`NULL` → `""`) |
+| `void sdlgui_list_dialog_set_on_select(e, sdlgui_list_dialog_select_callback_t cb, void* userdata)` | Wybór potwierdzony; `id`/`index` tylko w callbacku |
+| `void sdlgui_list_dialog_set_on_cancel(e, sdlgui_callback_t cb, void* userdata)` | Anulowanie (Esc/Cancel) |
+| `void sdlgui_list_dialog_set_on_selection_change(e, sdlgui_list_dialog_select_callback_t cb, void* userdata)` | Zmiana zaznaczenia na włączoną pozycję |
+
+Konwencja wyniku C++: potwierdzenie → indeks pozycji (`>= 0`), anulowanie →
+`-1` (czytane z `ModalDialog::getResult()` w C++ lub zwracane przez
+`sdlgui_modal_run`). W C API bieżący wybór odczytasz przez
+`sdlgui_list_dialog_get_selected_index`/`get_selected_id` oraz callbacki
+`on_select`/`on_cancel`; `enabled` jest dosłowne (`0` wyłącza pozycję — dla
+zwykłych pozycji ustaw `1`), `current != 0` preselekcjonuje pozycję.
+Wyłączone pozycje są pomijane przez nawigację i nie mogą być potwierdzone;
+brak wybieralnej pozycji czyni `confirm`/OK/Enter no-opem. `Esc` anuluje z
+dowolnego fokusu; Tab cykl `ListView` → OK → Cancel.
+
+### WorldView
+
+| Funkcja | Opis |
+|---------|------|
+| `sdlgui_element_t sdlgui_world_view_create(sdlgui_t gui, sdlgui_element_t parent, int x, int y, int w, int h)` | Tworzy `WorldView` (kamera + zoom) |
+| `void sdlgui_world_view_set_world_size(e, int w, int h)` / `int sdlgui_world_view_get_world_width(e)` / `int sdlgui_world_view_get_world_height(e)` | Rozmiar świata; clamp kamery |
+| `void sdlgui_world_view_set_camera(e, int x, int y)` / `void sdlgui_world_view_get_camera(e, int* x, int* y)` | Kamera (world units, zaokrąglona); getter wpisuje `0` przy błędzie |
+| `void sdlgui_world_view_pan_by(e, int dx, int dy)` | Pan w jednostkach świata |
+| `void sdlgui_world_view_pan_by_screen(e, int dx, int dy)` | Pan o piksele ekranu (`cam += delta / zoom`) |
+| `void sdlgui_world_view_center_on(e, int world_x, int world_y)` | Centruje na punkcie świata |
+| `void sdlgui_world_view_set_zoom(e, float zoom)` / `float sdlgui_world_view_get_zoom(e)` | Zoom (domyślnie 1; getter `1` przy błędzie) |
+| `void sdlgui_world_view_set_zoom_limits(e, float min_zoom, float max_zoom)` / `float sdlgui_world_view_get_min_zoom(e)` / `float sdlgui_world_view_get_max_zoom(e)` | Limity zoomu (domyślnie 0.25..8; gettery `1` przy błędzie) |
+| `void sdlgui_world_view_zoom_by(e, float factor)` | Zoom wokół środka widoku |
+| `void sdlgui_world_view_zoom_at(e, int viewport_x, int viewport_y, float factor)` | Zoom wokół punktu viewportu (zachowuje punkt świata pod kursorem) |
+| `void sdlgui_world_view_get_view_transform(e, sdlgui_view_transform_t* out)` | `{zoom, -camX*zoom, -camY*zoom}`; przy błędzie identity |
+| `void sdlgui_world_view_world_to_screen(e, int world_x, int world_y, int* sx, int* sy)` | Świat → lokalne viewportu (z zoomem, zaokrąglone; `0` przy błędzie) |
+| `void sdlgui_world_view_screen_to_world(e, int screen_x, int screen_y, int* wx, int* wy)` | Lokalne viewportu → świat (z zoomem, zaokrąglone; `0` przy błędzie) |
+| `void sdlgui_world_view_set_pan_by_drag_enabled(e, int enabled)` / `int sdlgui_world_view_is_pan_by_drag_enabled(e)` | Włącz/wyłącz gest LMB/MMB drag (domyślnie włączony) |
+| `void sdlgui_world_view_set_wheel_zoom_enabled(e, int enabled)` / `int sdlgui_world_view_is_wheel_zoom_enabled(e)` | Włącz/wyłącz zoom kółkiem (domyślnie włączony) |
+| `void sdlgui_world_view_set_wheel_zoom_factor(e, float factor)` / `float sdlgui_world_view_get_wheel_zoom_factor(e)` | Mnożnik kółka (domyślnie `1.1`; `<= 0`/nieskończone ignorowane; getter `1` przy błędzie) |
+| `sdlgui_element_t sdlgui_world_view_create_canvas_content(e)` | Tworzy (lub zwraca istniejący) `Canvas2D` własności widoku, z `ViewTransform` zsynchronizowanym z kamerą/zoomem; canvas jest dzieckiem przycinanego viewportu (nad legacy world children) |
+| `sdlgui_element_t sdlgui_world_view_get_canvas_content(e)` | Uchwyt canvasu lub `NULL` |
+| `void sdlgui_world_view_set_on_camera_changed(e, sdlgui_callback_t cb, void* userdata)` | Callback przy efektywnej zmianie kamery/zoomu (no-opy i clamp nie odpalają); `NULL` czyści |
+
+Wszystkie funkcje sprawdzają uchwyt i typ (`NULL`/zły typ → błąd w
+`last_error`; gettery zwracają bezpieczne defaulty: `0` dla rozmiarów/kamery/
+liczników, `1` dla zoomu/flag, wyjścia `0`/identity przy błędzie).
+`world_to_screen`/`screen_to_world` działają na lokalnych współrzędnych
+viewportu (dodaj pozycję bezwzględną widoku, by dostać współrzędne okna).
+Canvas content jest własnością widoku — nie oznaczaj go do usunięcia osobno.
+C API nie udostępnia `addWorldChild`; treść świata rysuj przez `Canvas2D`
+(`create_canvas_content`) w koordynatach świata.
+
+### Pointer callbacks, drag i kształt kursora
+
+```c
+typedef enum {
+    SDLGUI_POINTER_BUTTON_NONE   = 0,
+    SDLGUI_POINTER_BUTTON_LEFT   = 1,
+    SDLGUI_POINTER_BUTTON_MIDDLE = 2,
+    SDLGUI_POINTER_BUTTON_RIGHT  = 3,
+    SDLGUI_POINTER_BUTTON_OTHER  = 4
+} sdlgui_pointer_button_t;
+
+typedef struct {
+    int window_x;
+    int window_y;
+    int local_x;
+    int local_y;
+    sdlgui_pointer_button_t button;
+    int click_count;
+    uint32_t modifiers;
+    float wheel_x;
+    float wheel_y;
+} sdlgui_pointer_event_t;
+
+typedef enum {
+    SDLGUI_CURSOR_DEFAULT           = 0,
+    SDLGUI_CURSOR_POINTER           = 1,
+    SDLGUI_CURSOR_SHAPE_TEXT        = 2,
+    SDLGUI_CURSOR_MOVE              = 3,
+    SDLGUI_CURSOR_RESIZE_HORIZONTAL = 4,
+    SDLGUI_CURSOR_RESIZE_VERTICAL   = 5,
+    SDLGUI_CURSOR_CROSSHAIR         = 6,
+    SDLGUI_CURSOR_WAIT              = 7
+} sdlgui_cursor_shape_t;
+```
+
+| Funkcja | Opis |
+|---------|------|
+| `void sdlgui_element_set_on_pointer_down(e, cb, userdata)` | `cb = sdlgui_pointer_callback_t`; `1` konsumuje, `0` bąbelkuje dalej i do legacy `handleEvent` |
+| `void sdlgui_element_set_on_pointer_up(e, cb, userdata)` | Zwolnienie przycisku (bąbelkuje) |
+| `void sdlgui_element_set_on_pointer_move(e, cb, userdata)` | Ruch wskaźnika (bąbelkuje) |
+| `void sdlgui_element_set_on_wheel(e, cb, userdata)` | Kółko (`wheel_x`/`wheel_y`; bąbelkuje) |
+| `void sdlgui_element_set_on_hover_enter(e, cb, userdata)` | Wejście kursora (notyfikacja, wynik ignorowany) |
+| `void sdlgui_element_set_on_hover_leave(e, cb, userdata)` | Wyjście kursora (notyfikacja) |
+| `void sdlgui_element_set_on_drag_start(e, cb, userdata)` | Start dragu na LMB (auto-capture) |
+| `void sdlgui_element_set_on_drag_move(e, cb, userdata)` | Ruch dragu (także poza bounds) |
+| `void sdlgui_element_set_on_drag_end(e, cb, userdata)` | Koniec dragu na LMB-up |
+| `void sdlgui_element_set_cursor_shape(e, sdlgui_cursor_shape_t shape)` | Żądany kształt kursora na hooverze; nieprawidłowy shape/uchwyt → błąd |
+| `sdlgui_cursor_shape_t sdlgui_element_get_cursor_shape(e)` | Ustawiony kształt (`SDLGUI_CURSOR_DEFAULT` przy błędzie) |
+| `sdlgui_cursor_shape_t sdlgui_get_hovered_cursor_shape(gui)` | Ostatnio rozwiązany kształt dla hovera |
+| `sdlgui_cursor_shape_t sdlgui_get_cursor_shape_at(gui, int x, int y)` | Kształt dla punktu okna |
+
+`window_x`/`window_y` to współrzędne okna, `local_x`/`local_y` są przeliczane
+per odbiorca bąbelkowania; `wheel_x`/`wheel_y` są zerowe poza kółkiem,
+`click_count` zerowe poza press/release. Callbacki wskaźnika działają na
+każdym typie elementu; bez aktywnego capture bąbelkują od najgłębszego
+trafionego elementu do przodków (efektywnie widoczne i włączone). Zdefiniowany
+callback drag automatycznie przechwytuje mysz na LMB-down (`moveOutside`,
+`autoReleaseOnUp`), więc `drag_move` trwa poza obszarem do puszczenia LMB
+(lub ukrycia/wyłączenia/usunięcia). Hover wywołuje wyjścia przed wejściami,
+najgłębsze pierwsze. Kształt kursora: wygrywa najgłębszy nie-`Default` w
+łańcuchu hoverowanych, włączonych elementów; `NULL cb` czyści callback.
+
+**Nazwa `TEXT`**: `SDLGUI_CURSOR_TEXT` to historyczna wartość `5` w
+`sdlgui_cursor_state_t` (stany kursora overlay) i pozostaje bez zmian. Dla
+kształtów (`sdlgui_cursor_shape_t`) tekstowy kształt nazywa się
+`SDLGUI_CURSOR_SHAPE_TEXT = 2`; nie ma aliasu `SDLGUI_CURSOR_TEXT` dla kształtu.
+Stare wywołania `sdlgui_cursor_set_state(e, SDLGUI_CURSOR_TEXT)` i nowe
+`sdlgui_element_set_cursor_shape(e, SDLGUI_CURSOR_SHAPE_TEXT)` są rozróżnione
+w C i C++ bez makr ani konwersji.
+
+### Relayout
+
+| Funkcja | Opis |
+|---------|------|
+| `void sdlgui_element_invalidate_layout(sdlgui_element_t e)` | Oznacza element i przodków jako brudne do relayoutu; top-level trafia do kolejki managera |
+| `void sdlgui_flush_layout(sdlgui_t gui)` | Uruchamia oczekujące passy layoutu (ograniczone, re-entrancy safe); `update`/`render` wołają go automatycznie |
+| `void sdlgui_relayout_now(sdlgui_t gui)` | Wymusza natychmiastowy layout wszystkich top-leveli (pomijane, gdy trwa flush) |
+
+Zmiany `set_visible`, `set_size`, anchorów, docków, layoutu i dzieci same
+kolejkują relayout — ręczne wywołanie nie jest potrzebne; `flush_layout`/
+`relayout_now` służą do wymuszenia geometrii od razu (np. przed odczytem
+`sdlgui_element_get_rect`).
+
+### ModalDialog: role, modalność, klik i scrim
+
+```c
+typedef enum {
+    SDLGUI_DIALOG_BUTTON_ROLE_NONE = 0,
+    SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT,
+    SDLGUI_DIALOG_BUTTON_ROLE_CANCEL
+} sdlgui_dialog_button_role_t;
+```
+
+| Funkcja | Opis |
+|---------|------|
+| `void sdlgui_element_set_dialog_button_role(e, sdlgui_dialog_button_role_t role)` | Rola przycisku (dowolny element); nieznana wartość → `ROLE_NONE`, zły uchwyt → błąd |
+| `sdlgui_dialog_button_role_t sdlgui_element_get_dialog_button_role(e)` | Bieżąca rola (`ROLE_NONE` przy błędzie) |
+| `int sdlgui_element_is_modal(e)` | `1` tylko dla otwartego, widocznego, nieskasowanego dialogu (`isModal()`) |
+| `sdlgui_element_t sdlgui_get_active_modal(gui)` | Najwyższy aktywny modal (top-level, `isModal()`) lub `NULL`; błąd tylko dla `NULL gui` |
+| `int sdlgui_button_perform_click(e)` | Programowy klik przycisku (jak Enter/Esc rola): `1` gdy klik dostarczono, `0` gdy disabled/ukryty/przez przodka/skasowany/zły uchwyt |
+| `void sdlgui_dialog_set_scrim_enabled(e, int enabled)` | Włącza/wyłącza scrim pełnoekranowy (domyślnie wyłączony) |
+| `int sdlgui_dialog_is_scrim_enabled(e)` | `1` gdy scrim włączony (`0` przy błędzie) |
+| `void sdlgui_dialog_set_scrim_color(e, SDL_Color color)` | Kolor scrimu (domyślnie `{0,0,0,128}`) |
+| `SDL_Color sdlgui_dialog_get_scrim_color(e)` | Bieżący kolor (przy błędzie domyślny `{0,0,0,128}`) |
+
+Funkcje scrimu działają na każdym `ModalDialog` (DialogBox, ListDialog,
+FormDialog, FileDialog, ColorDialog); zły typ/`NULL` → no-op lub default +
+`last_error`. `Enter`/`KP_ENTER` aktywuje przycisk `ROLE_DEFAULT`, `Esc`
+przycisk `ROLE_CANCEL` (albo fallback `onConfirm()`/`onCancel()`); aktywny
+modal blokuje tło i łapie Tab (szczegóły w [composites.md](composites.md)).
+`DialogBox` ma automatyczne role przycisków; `FormDialog` ma
+`setDefaultButton`/`setCancelButton` w C++ (`sdlgui_form_*` nie eksportuje
+tych setterów w C — role można ustawić przez
+`sdlgui_element_set_dialog_button_role` na przycisku formularza).
+
+## Przykład C: Canvas2D, ListDialog i pointer callbacks
+
+Pełny przykład w czystym C: `examples/c/17_game_features.c` — `Canvas2D`
+(kształty, clip, transform, tekst), `Panel` z pointer callbackami i
+kształtem kursora `SDLGUI_CURSOR_CROSSHAIR`, oraz `sdlgui_list_dialog_create`/
+`sdlgui_choice_dialog_create` z pozycjami, disabled row i callbackami
+select/cancel.

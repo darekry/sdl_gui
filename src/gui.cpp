@@ -258,6 +258,21 @@ GUIElement::~GUIElement() {
         m_manager.getStyleRegistry().releaseDelta(m_styleDeltaId);
         m_styleDeltaId = kNoStyleDelta;
     }
+    if (!m_manager.isDestroying()) {
+        // Direct destruction (detach/reset/clearChildren): deliver pending
+        // leave/capture-lost notifications; skipped during manager teardown
+        // because user callbacks may reference already-destroyed app state.
+        if (m_isHovered) processHoverTooltip(false);
+        if (m_pointerHovered) {
+            int x = 0, y = 0;
+            m_manager.getMousePosition(x, y);
+            updatePointerHover(false, x, y, static_cast<uint32_t>(SDL_GetModState()));
+        }
+        if (hasMouseCapture()) {
+            releaseMouse();
+        }
+    }
+    m_manager.unregisterPointerHoverElement(this);
     m_manager.unregisterElement(this);
     if (tooltipTimerId != 0) {
         stopTimer(tooltipTimerId);
@@ -268,17 +283,25 @@ GUIElement::~GUIElement() {
 void GUIElement::setEnabled(bool enabled) {
     if (m_enabled == enabled) return;
     m_enabled = enabled;
-    if (!enabled && hasMouseCapture()) {
-        releaseMouse();
+    if (!enabled) {
+        clearHoverStateRecursive();
+        if (hasMouseCapture()) {
+            releaseMouse();
+        }
     }
 }
 
 void GUIElement::setVisible(bool visible) {
     if (m_visible == visible) return;
     m_visible = visible;
-    if (!visible && hasMouseCapture()) {
-        releaseMouse();
+    invalidateLayout();
+    if (!visible) {
+        clearHoverStateRecursive();
+        if (hasMouseCapture()) {
+            releaseMouse();
+        }
     }
+    onVisibilityChanged(visible);
 }
 
 void GUIElement::setPosition(int x, int y) {
@@ -311,8 +334,15 @@ void GUIElement::setSize(int width, int height) {
     }
     m_width = width;
     m_height = height;
-    layoutChildren();
+    if (!m_inSizeLayout) {
+        m_inSizeLayout = true;
+        layoutChildren();
+        m_inSizeLayout = false;
+    } else {
+        m_layoutDirty = true;
+    }
     markDirty();
+    invalidateLayout();
 }
 
 void GUIElement::setParent(GUIElement* parent) {
@@ -400,6 +430,7 @@ GUIElement* GUIElement::addChild(std::unique_ptr<GUIElement> child) {
         if (m_layoutManager) {
             layoutChildren();
         }
+        invalidateLayout();
         return raw;
     }
     return nullptr;
@@ -408,6 +439,7 @@ GUIElement* GUIElement::addChild(std::unique_ptr<GUIElement> child) {
 void GUIElement::clearChildren() {
     m_children.clear();
     markDirty(false);
+    invalidateLayout();
 }
 
 void GUIElement::setTooltip(const std::string& text) {
@@ -515,6 +547,138 @@ bool GUIElement::dispatchEventHook(const SDL_Event& e) {
             break;
     }
     return m_eventHook.callback(e, local_x, local_y, m_eventHook.userdata);
+}
+
+GUIElement::PointerCallbacks& GUIElement::ensurePointerCallbacks() {
+    if (!m_pointerCallbacks) {
+        m_pointerCallbacks = std::make_unique<PointerCallbacks>();
+    }
+    return *m_pointerCallbacks;
+}
+
+const GUIElement::PointerCallback& GUIElement::getOnPointerDown() const {
+    static const PointerCallback empty;
+    return m_pointerCallbacks ? m_pointerCallbacks->onPointerDown : empty;
+}
+const GUIElement::PointerCallback& GUIElement::getOnPointerUp() const {
+    static const PointerCallback empty;
+    return m_pointerCallbacks ? m_pointerCallbacks->onPointerUp : empty;
+}
+const GUIElement::PointerCallback& GUIElement::getOnPointerMove() const {
+    static const PointerCallback empty;
+    return m_pointerCallbacks ? m_pointerCallbacks->onPointerMove : empty;
+}
+const GUIElement::PointerCallback& GUIElement::getOnWheel() const {
+    static const PointerCallback empty;
+    return m_pointerCallbacks ? m_pointerCallbacks->onWheel : empty;
+}
+const GUIElement::PointerCallback& GUIElement::getOnHoverEnter() const {
+    static const PointerCallback empty;
+    return m_pointerCallbacks ? m_pointerCallbacks->onHoverEnter : empty;
+}
+const GUIElement::PointerCallback& GUIElement::getOnHoverLeave() const {
+    static const PointerCallback empty;
+    return m_pointerCallbacks ? m_pointerCallbacks->onHoverLeave : empty;
+}
+const GUIElement::PointerCallback& GUIElement::getOnDragStart() const {
+    static const PointerCallback empty;
+    return m_pointerCallbacks ? m_pointerCallbacks->onDragStart : empty;
+}
+const GUIElement::PointerCallback& GUIElement::getOnDragMove() const {
+    static const PointerCallback empty;
+    return m_pointerCallbacks ? m_pointerCallbacks->onDragMove : empty;
+}
+const GUIElement::PointerCallback& GUIElement::getOnDragEnd() const {
+    static const PointerCallback empty;
+    return m_pointerCallbacks ? m_pointerCallbacks->onDragEnd : empty;
+}
+
+bool GUIElement::hasPointerCallbacks() const {
+    return m_pointerCallbacks && (m_pointerCallbacks->onPointerDown ||
+                                  m_pointerCallbacks->onPointerUp ||
+                                  m_pointerCallbacks->onPointerMove ||
+                                  m_pointerCallbacks->onWheel ||
+                                  m_pointerCallbacks->onHoverEnter ||
+                                  m_pointerCallbacks->onHoverLeave ||
+                                  m_pointerCallbacks->onDragStart ||
+                                  m_pointerCallbacks->onDragMove ||
+                                  m_pointerCallbacks->onDragEnd);
+}
+
+void GUIElement::setOnPointerDown(PointerCallback callback) { ensurePointerCallbacks().onPointerDown = std::move(callback); }
+void GUIElement::setOnPointerUp(PointerCallback callback) { ensurePointerCallbacks().onPointerUp = std::move(callback); }
+void GUIElement::setOnPointerMove(PointerCallback callback) { ensurePointerCallbacks().onPointerMove = std::move(callback); }
+void GUIElement::setOnWheel(PointerCallback callback) { ensurePointerCallbacks().onWheel = std::move(callback); }
+void GUIElement::setOnHoverEnter(PointerCallback callback) {
+    ensurePointerCallbacks().onHoverEnter = std::move(callback);
+    if (hasOnHoverEnter() || hasOnHoverLeave()) m_manager.registerPointerHoverElement(this);
+}
+void GUIElement::setOnHoverLeave(PointerCallback callback) {
+    ensurePointerCallbacks().onHoverLeave = std::move(callback);
+    if (hasOnHoverEnter() || hasOnHoverLeave()) m_manager.registerPointerHoverElement(this);
+}
+void GUIElement::setOnDragStart(PointerCallback callback) { ensurePointerCallbacks().onDragStart = std::move(callback); }
+void GUIElement::setOnDragMove(PointerCallback callback) { ensurePointerCallbacks().onDragMove = std::move(callback); }
+void GUIElement::setOnDragEnd(PointerCallback callback) { ensurePointerCallbacks().onDragEnd = std::move(callback); }
+
+bool GUIElement::isPointerInputEligible() const {
+    if (m_isMarkedForDeletion) return false;
+    for (const GUIElement* current = this; current; current = current->m_parent) {
+        if (!current->m_visible || !current->m_enabled) return false;
+    }
+    return true;
+}
+
+void GUIElement::updatePointerHover(bool hovered, int windowX, int windowY, uint32_t modifiers) {
+    if (hovered && !isPointerInputEligible()) hovered = false;
+    if (m_pointerHovered == hovered) return;
+    m_pointerHovered = hovered;
+    const SDL_Point local = toLocalCoords(windowX, windowY);
+    PointerEvent ev;
+    ev.windowX = windowX;
+    ev.windowY = windowY;
+    ev.localX = local.x;
+    ev.localY = local.y;
+    ev.modifiers = modifiers;
+    const PointerCallback& cb = hovered ? getOnHoverEnter() : getOnHoverLeave();
+    if (cb) {
+        cb(this, ev);
+    }
+}
+
+void GUIElement::clearPointerHoverRecursive() {
+    if (m_pointerHovered) {
+        int x = 0, y = 0;
+        m_manager.getMousePosition(x, y);
+        updatePointerHover(false, x, y, static_cast<uint32_t>(SDL_GetModState()));
+    }
+    for (auto& child : m_children) {
+        child->clearPointerHoverRecursive();
+    }
+}
+
+void GUIElement::clearHoverStateRecursive() {
+    if (m_isHovered) {
+        processHoverTooltip(false);
+    }
+    if (m_pointerHovered) {
+        int x = 0, y = 0;
+        m_manager.getMousePosition(x, y);
+        updatePointerHover(false, x, y, static_cast<uint32_t>(SDL_GetModState()));
+    }
+    for (auto& child : m_children) {
+        child->clearHoverStateRecursive();
+    }
+}
+
+void GUIElement::clearHoverStateSilently() {
+    if (m_isHovered) {
+        processHoverTooltip(false);
+    }
+    m_pointerHovered = false;
+    for (auto& child : m_children) {
+        child->clearHoverStateSilently();
+    }
 }
 
 void GUIElement::notifyCommand(int command_id) {
@@ -862,6 +1026,12 @@ void GUIElement::render(SDL_Renderer* renderer, const SDL_Rect& parent_clip_rect
 }
 
 void GUIElement::renderOverlay(SDL_Renderer* renderer) {
+    // ContextMenu has no renderOverlay override of its own: its children
+    // (the item panel) paint here in the overlay pass.
+    if (getComponentTypeId() == ComponentType::ContextMenu) {
+        render(renderer);
+        return;
+    }
     // No-op w bazie: obrys fokusu rysuje się już w normalnym passie render()
     // (przycięty do clipped_rect przodków — ScrollArea/WorldView). Poprzednie
     // render(renderer) dorysowywało TU CAŁY widget z fokusem bez clipa przodków,
@@ -1046,6 +1216,7 @@ void GUIElement::markForDeletion() {
         return; // idempotent: count each element once
     }
     m_isMarkedForDeletion = true;
+    clearHoverStateRecursive();
     if (hasMouseCapture()) {
         releaseMouse();
     }
@@ -1078,6 +1249,7 @@ void GUIElement::cleanup() {
         if (m_layoutManager) {
             layoutChildren();
         }
+        invalidateLayout();
     }
 }
 
@@ -1436,6 +1608,7 @@ void GUIElement::setAnchor(const Anchor& anchor) {
     } else if (m_parent) {
         m_parent->layoutChildren();
     }
+    invalidateLayout();
 }
 
 void GUIElement::setDock(Dock dock) {
@@ -1448,22 +1621,52 @@ void GUIElement::setDock(Dock dock) {
     if (m_parent) {
         m_parent->layoutChildren();
     }
+    invalidateLayout();
 }
 
 void GUIElement::setLayoutManager(std::unique_ptr<ILayoutManager> manager) {
     m_layoutManager = std::move(manager);
     layoutChildren();
+    invalidateLayout();
 }
 
 void GUIElement::layoutChildren() {
+    // Guard re-entrant arrangement (a layout manager or widget setter that
+    // resizes the container from inside its own pass): defer via dirty flag.
+    if (m_inLayoutArrange) {
+        m_layoutDirty = true;
+        return;
+    }
+    m_inLayoutArrange = true;
     // Default pass: AnchorLayout arranges every child per its own Anchor
     // and recurses. Containers with internal geometry override this.
     if (m_layoutManager) {
         m_layoutManager->arrange(*this);
-        return;
+    } else {
+        static AnchorLayout defaultLayout;
+        defaultLayout.arrange(*this);
     }
-    static AnchorLayout defaultLayout;
-    defaultLayout.arrange(*this);
+    m_inLayoutArrange = false;
+}
+
+void GUIElement::invalidateLayout() {
+    for (GUIElement* node = this; node != nullptr; node = node->m_parent) {
+        node->m_layoutDirty = true;
+    }
+    GUIElement* root = this;
+    while (root->m_parent) {
+        root = root->m_parent;
+    }
+    if (root->m_isTopLevel) {
+        m_manager.notifyLayoutDirty(root);
+    }
+}
+
+void GUIElement::clearLayoutDirtyRecursive() {
+    m_layoutDirty = false;
+    for (auto& child : m_children) {
+        child->clearLayoutDirtyRecursive();
+    }
 }
 
 void GUIElement::updateLayout(int parentWidth, int parentHeight) {

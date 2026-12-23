@@ -1344,6 +1344,600 @@ sdlgui_element_t sdlgui_message_box_show_custom(sdlgui_t gui, const char* title,
                                                 const char* message, const char* button_text,
                                                 sdlgui_simple_callback_t cb, void* userdata);
 
+/* ═══════════════════════════════════════════════════════════════════
+   Label wrap, auto-height and preferred size
+   ═══════════════════════════════════════════════════════════════════ */
+
+/*
+ * wrap_width > 0 wraps text at that pixel width; <= 0 disables wrapping.
+ * auto_height defaults to enabled and only affects wrapped labels.
+ */
+void sdlgui_label_set_wrap_width(sdlgui_element_t e, int wrap_width);
+int  sdlgui_label_get_wrap_width(sdlgui_element_t e);
+void sdlgui_label_set_auto_height(sdlgui_element_t e, int enabled);
+int  sdlgui_label_is_auto_height(sdlgui_element_t e);
+
+/*
+ * Pure measurement (does not mutate the label). max_width > 0 adds a wrapping
+ * constraint (tighter of max_width and the label's own wrap width; max_width
+ * alone enables wrapping when none is set); max_width <= 0 means no
+ * constraint. Any out pointer may be NULL. On success writes the measured
+ * pixel size and returns 1. On a bad handle writes 0/0 (when non-NULL),
+ * records sdlgui_last_error() and returns 0.
+ */
+int  sdlgui_label_get_preferred_size(sdlgui_element_t e, int max_width,
+                                     int* out_w, int* out_h);
+
+/* ═══════════════════════════════════════════════════════════════════
+   TextArea theme font, scrollbar and font getters
+   ═══════════════════════════════════════════════════════════════════ */
+
+/*
+ * Theme-font variant: font path/size resolve from the composed style on
+ * every layout (falling back to the theme default).
+ */
+sdlgui_element_t sdlgui_text_area_create_theme(sdlgui_t gui, sdlgui_element_t parent,
+                                               int x, int y, int w, int h);
+void sdlgui_text_area_set_scrollbar_visible(sdlgui_element_t e, int visible);
+int  sdlgui_text_area_is_scrollbar_visible(sdlgui_element_t e);
+int  sdlgui_text_area_get_scroll_range(sdlgui_element_t e);
+int  sdlgui_text_area_get_scroll_offset(sdlgui_element_t e);
+void sdlgui_text_area_set_scroll_offset(sdlgui_element_t e, int offset);
+
+/* Writes the widget-local rect; bad handle/NULL out writes nothing. */
+void sdlgui_text_area_get_scrollbar_track_rect(sdlgui_element_t e, sdlgui_rect_t* out);
+void sdlgui_text_area_get_scrollbar_thumb_rect(sdlgui_element_t e, sdlgui_rect_t* out);
+
+/*
+ * Effective font (explicit ctor values or resolved theme font).
+ * get_font_path returns a thread-local copy valid until the next font getter
+ * call on this thread ("" on error); prefer get_font_path_buf.
+ */
+const char* sdlgui_text_area_get_font_path(sdlgui_element_t e);
+size_t      sdlgui_text_area_get_font_path_buf(sdlgui_element_t e,
+                                                char* buf, size_t buf_len);
+int         sdlgui_text_area_get_font_size(sdlgui_element_t e);
+
+/* ═══════════════════════════════════════════════════════════════════
+   StringGrid / ListView rows, metadata and callbacks
+   ═══════════════════════════════════════════════════════════════════ */
+
+/*
+ * Row metadata shared by StringGrid and ListView.
+ * id/icon NULL or "" clears; enabled is taken literally (0 disables a row, so
+ * zero-initialized callers must set enabled = 1 for normal rows). Colors are
+ * applied only when has_background / has_text_color is non-zero.
+ * Getter outputs: id/icon point at thread-local copies valid until the next
+ * metadata getter call on the same thread (NULL when unset/empty).
+ */
+typedef struct {
+    const char* id;
+    int enabled;
+    int selected;
+    int current;
+    int has_background;
+    SDL_Color background;
+    int has_text_color;
+    SDL_Color text_color;
+    const char* icon;
+} sdlgui_row_meta_t;
+
+/* One grid row. cells array and strings are copied during the call. */
+typedef struct {
+    const char* const* cells;
+    size_t cell_count;
+    sdlgui_row_meta_t meta;
+} sdlgui_grid_row_t;
+
+/* One ListView item. text NULL/"" => empty; meta as sdlgui_row_meta_t. */
+typedef struct {
+    const char* text;
+    sdlgui_row_meta_t meta;
+} sdlgui_list_view_item_t;
+
+/*
+ * Per-cell metadata. icon NULL/"" clears; colors applied per flag.
+ * Getter icon pointer follows the row metadata lifetime rule.
+ */
+typedef struct {
+    int has_background;
+    SDL_Color background;
+    int has_text_color;
+    SDL_Color text_color;
+    const char* icon;
+} sdlgui_cell_meta_t;
+
+/*
+ * StringGrid callbacks. text/id pointers are valid only during callback
+ * execution (copied from the widget's internal storage for the call).
+ */
+typedef void (*sdlgui_grid_cell_id_callback_t)(sdlgui_element_t element,
+                                               size_t row, size_t col,
+                                               const char* id, void* userdata);
+typedef void (*sdlgui_grid_edit_callback_t)(sdlgui_element_t element,
+                                            size_t row, size_t col,
+                                            const char* text, void* userdata);
+typedef void (*sdlgui_grid_edit_id_callback_t)(sdlgui_element_t element,
+                                               size_t row, size_t col,
+                                               const char* text,
+                                               const char* id, void* userdata);
+typedef void (*sdlgui_grid_selection_callback_t)(sdlgui_element_t element,
+                                                 size_t start_row, size_t start_col,
+                                                 size_t end_row, size_t end_col,
+                                                 void* userdata);
+typedef void (*sdlgui_grid_selection_id_callback_t)(sdlgui_element_t element,
+                                                    size_t start_row, size_t start_col,
+                                                    size_t end_row, size_t end_col,
+                                                    const char* id, void* userdata);
+typedef void (*sdlgui_grid_cell_draw_hook_t)(sdlgui_element_t element,
+                                             SDL_Renderer* renderer,
+                                             size_t row, size_t col,
+                                             const sdlgui_rect_t* rect,
+                                             void* userdata);
+
+/*
+ * Batch rows. Strings are copied. set_rows replaces all rows; column count
+ * grows to the widest row (never shrinks). meta NULL uses defaults (enabled=1,
+ * empty id/icon, no colors); otherwise empty id/icon clears.
+ */
+void sdlgui_string_grid_set_rows(sdlgui_element_t e,
+                                 const sdlgui_grid_row_t* rows, size_t row_count);
+void sdlgui_string_grid_set_row(sdlgui_element_t e, size_t row,
+                                const char* const* cells, size_t cell_count,
+                                const sdlgui_row_meta_t* meta);
+void sdlgui_string_grid_insert_row(sdlgui_element_t e, size_t row,
+                                   const char* const* cells, size_t cell_count,
+                                   const sdlgui_row_meta_t* meta);
+void sdlgui_string_grid_remove_row(sdlgui_element_t e, size_t row);
+
+void sdlgui_string_grid_set_row_meta(sdlgui_element_t e, size_t row,
+                                     const sdlgui_row_meta_t* meta);
+/* Returns 1 on success (out filled), 0 on bad handle/index/NULL out. */
+int  sdlgui_string_grid_get_row_meta(sdlgui_element_t e, size_t row,
+                                     sdlgui_row_meta_t* out);
+void sdlgui_string_grid_set_row_id(sdlgui_element_t e, size_t row, const char* id);
+/* Thread-local copy valid until the next row id getter call on this thread. */
+const char* sdlgui_string_grid_get_row_id(sdlgui_element_t e, size_t row);
+size_t      sdlgui_string_grid_get_row_id_buf(sdlgui_element_t e, size_t row,
+                                              char* buf, size_t buf_len);
+void sdlgui_string_grid_set_row_enabled(sdlgui_element_t e, size_t row, int enabled);
+int  sdlgui_string_grid_is_row_enabled(sdlgui_element_t e, size_t row);
+void sdlgui_string_grid_set_row_selected(sdlgui_element_t e, size_t row, int selected);
+int  sdlgui_string_grid_is_row_selected(sdlgui_element_t e, size_t row);
+void sdlgui_string_grid_set_current_row(sdlgui_element_t e, size_t row);
+int  sdlgui_string_grid_is_row_current(sdlgui_element_t e, size_t row);
+/* has_color == 0 clears the override. */
+void sdlgui_string_grid_set_row_background_color(sdlgui_element_t e, size_t row,
+                                                 int has_color, SDL_Color color);
+void sdlgui_string_grid_set_row_text_color(sdlgui_element_t e, size_t row,
+                                           int has_color, SDL_Color color);
+void sdlgui_string_grid_set_row_icon(sdlgui_element_t e, size_t row, const char* icon);
+
+void sdlgui_string_grid_set_cell_meta(sdlgui_element_t e, size_t row, size_t col,
+                                      const sdlgui_cell_meta_t* meta);
+/* Returns 1 on success (out filled), 0 on bad handle/index/NULL out. */
+int  sdlgui_string_grid_get_cell_meta(sdlgui_element_t e, size_t row, size_t col,
+                                      sdlgui_cell_meta_t* out);
+void sdlgui_string_grid_set_cell_background_color(sdlgui_element_t e,
+                                                  size_t row, size_t col,
+                                                  int has_color, SDL_Color color);
+void sdlgui_string_grid_set_cell_text_color(sdlgui_element_t e,
+                                            size_t row, size_t col,
+                                            int has_color, SDL_Color color);
+void sdlgui_string_grid_set_cell_icon(sdlgui_element_t e, size_t row, size_t col,
+                                      const char* icon);
+
+void sdlgui_string_grid_set_on_cell_click_with_id(sdlgui_element_t e,
+                                                  sdlgui_grid_cell_id_callback_t cb,
+                                                  void* userdata);
+void sdlgui_string_grid_set_on_cell_double_click_with_id(sdlgui_element_t e,
+                                                         sdlgui_grid_cell_id_callback_t cb,
+                                                         void* userdata);
+void sdlgui_string_grid_set_on_cell_edit(sdlgui_element_t e,
+                                         sdlgui_grid_edit_callback_t cb, void* userdata);
+void sdlgui_string_grid_set_on_cell_edit_with_id(sdlgui_element_t e,
+                                                 sdlgui_grid_edit_id_callback_t cb,
+                                                 void* userdata);
+void sdlgui_string_grid_set_on_selection_change(sdlgui_element_t e,
+                                                sdlgui_grid_selection_callback_t cb,
+                                                void* userdata);
+void sdlgui_string_grid_set_on_selection_change_with_id(sdlgui_element_t e,
+                                                        sdlgui_grid_selection_id_callback_t cb,
+                                                        void* userdata);
+void sdlgui_string_grid_set_on_cell_activate(sdlgui_element_t e,
+                                             sdlgui_cell_callback_t cb, void* userdata);
+void sdlgui_string_grid_set_on_cell_activate_with_id(sdlgui_element_t e,
+                                                     sdlgui_grid_cell_id_callback_t cb,
+                                                     void* userdata);
+void sdlgui_string_grid_set_cell_draw_hook(sdlgui_element_t e,
+                                           sdlgui_grid_cell_draw_hook_t hook,
+                                           void* userdata);
+void sdlgui_string_grid_clear_cell_draw_hook(sdlgui_element_t e);
+int  sdlgui_string_grid_has_cell_draw_hook(sdlgui_element_t e);
+
+/*
+ * ListView item extensions. Strings are copied; meta NULL uses defaults.
+ * update_item/set_item_meta replace all metadata (empty id/icon clears).
+ */
+void sdlgui_list_view_add_item_ex(sdlgui_element_t e,
+                                  const sdlgui_list_view_item_t* item);
+void sdlgui_list_view_insert_item_ex(sdlgui_element_t e, size_t index,
+                                     const sdlgui_list_view_item_t* item);
+void sdlgui_list_view_update_item(sdlgui_element_t e, size_t index,
+                                  const sdlgui_list_view_item_t* item);
+void sdlgui_list_view_set_item_meta(sdlgui_element_t e, size_t index,
+                                    const sdlgui_row_meta_t* meta);
+void sdlgui_list_view_set_items(sdlgui_element_t e,
+                                const sdlgui_list_view_item_t* items, size_t count);
+void sdlgui_list_view_set_item_enabled(sdlgui_element_t e, size_t index, int enabled);
+int  sdlgui_list_view_is_item_enabled(sdlgui_element_t e, size_t index);
+void sdlgui_list_view_set_item_id(sdlgui_element_t e, size_t index, const char* id);
+const char* sdlgui_list_view_get_item_id(sdlgui_element_t e, size_t index);
+size_t      sdlgui_list_view_get_item_id_buf(sdlgui_element_t e, size_t index,
+                                             char* buf, size_t buf_len);
+void sdlgui_list_view_set_current_item(sdlgui_element_t e, size_t index);
+int  sdlgui_list_view_is_item_current(sdlgui_element_t e, size_t index);
+void sdlgui_list_view_set_item_background_color(sdlgui_element_t e, size_t index,
+                                                int has_color, SDL_Color color);
+void sdlgui_list_view_set_item_text_color(sdlgui_element_t e, size_t index,
+                                          int has_color, SDL_Color color);
+void sdlgui_list_view_set_item_icon(sdlgui_element_t e, size_t index, const char* icon);
+
+void sdlgui_list_view_set_selected_row(sdlgui_element_t e, size_t row);
+int  sdlgui_list_view_get_selected_row(sdlgui_element_t e);  /* -1 when none */
+void sdlgui_list_view_clear_selection(sdlgui_element_t e);
+
+/* id pointers are valid only during callback execution. */
+typedef void (*sdlgui_row_id_callback_t)(sdlgui_element_t element, size_t row,
+                                         const char* id, void* userdata);
+
+void sdlgui_list_view_set_on_row_activate(sdlgui_element_t e,
+                                          sdlgui_size_callback_t cb, void* userdata);
+void sdlgui_list_view_set_on_row_click_with_id(sdlgui_element_t e,
+                                               sdlgui_row_id_callback_t cb, void* userdata);
+void sdlgui_list_view_set_on_row_double_click_with_id(sdlgui_element_t e,
+                                                      sdlgui_row_id_callback_t cb,
+                                                      void* userdata);
+void sdlgui_list_view_set_on_row_activate_with_id(sdlgui_element_t e,
+                                                  sdlgui_row_id_callback_t cb,
+                                                  void* userdata);
+void sdlgui_list_view_set_on_row_selection_change(sdlgui_element_t e,
+                                                  sdlgui_size_callback_t cb,
+                                                  void* userdata);
+void sdlgui_list_view_set_on_row_selection_change_with_id(sdlgui_element_t e,
+                                                          sdlgui_row_id_callback_t cb,
+                                                          void* userdata);
+
+/* ═══════════════════════════════════════════════════════════════════
+   Canvas2D retained drawing API
+   ═══════════════════════════════════════════════════════════════════ */
+
+sdlgui_element_t sdlgui_canvas2d_create(sdlgui_t gui, sdlgui_element_t parent,
+                                         int x, int y, int w, int h);
+void   sdlgui_canvas2d_clear(sdlgui_element_t e);
+size_t sdlgui_canvas2d_get_command_count(sdlgui_element_t e);
+int    sdlgui_canvas2d_has_commands(sdlgui_element_t e);
+void   sdlgui_canvas2d_fill_rect(sdlgui_element_t e, float x, float y, float w, float h,
+                                 SDL_Color color, float opacity);
+void   sdlgui_canvas2d_stroke_rect(sdlgui_element_t e, float x, float y, float w, float h,
+                                   SDL_Color color, float thickness, float opacity);
+void   sdlgui_canvas2d_line(sdlgui_element_t e, float x1, float y1, float x2, float y2,
+                            SDL_Color color, float thickness, float opacity);
+/* points array is copied; NULL points or count 0 is a no-op. */
+void   sdlgui_canvas2d_polyline(sdlgui_element_t e, const SDL_FPoint* points, size_t count,
+                                SDL_Color color, float thickness, int closed, float opacity);
+void   sdlgui_canvas2d_text(sdlgui_element_t e, float x, float y, const char* text,
+                            SDL_Color color, int font_size, const char* font_path,
+                            float opacity);
+void   sdlgui_canvas2d_image(sdlgui_element_t e, float x, float y, float w, float h,
+                             const char* path, float opacity);
+void   sdlgui_canvas2d_push_clip(sdlgui_element_t e, float x, float y, float w, float h);
+void   sdlgui_canvas2d_pop_clip(sdlgui_element_t e);
+void   sdlgui_canvas2d_push_transform(sdlgui_element_t e, float translate_x, float translate_y,
+                                      float scale_x, float scale_y);
+void   sdlgui_canvas2d_pop_transform(sdlgui_element_t e);
+/* Paint callback runs when the command list is dirty; NULL clears it. */
+void   sdlgui_canvas2d_set_on_paint(sdlgui_element_t e, sdlgui_callback_t cb, void* userdata);
+void   sdlgui_canvas2d_set_on_rebuild(sdlgui_element_t e, sdlgui_callback_t cb, void* userdata);
+void   sdlgui_canvas2d_mark_dirty(sdlgui_element_t e);
+int    sdlgui_canvas2d_commands_dirty(sdlgui_element_t e);
+
+/* ═══════════════════════════════════════════════════════════════════
+   Pillar 4: explicit relayout
+   ═══════════════════════════════════════════════════════════════════ */
+
+void sdlgui_element_invalidate_layout(sdlgui_element_t e);
+void sdlgui_flush_layout(sdlgui_t gui);
+void sdlgui_relayout_now(sdlgui_t gui);
+
+/* ═══════════════════════════════════════════════════════════════════
+   ListDialog / ChoiceDialog (modal single-choice list)
+   ═══════════════════════════════════════════════════════════════════ */
+
+/*
+ * One list entry. id/text NULL -> "". enabled follows the row_meta
+ * convention: 0 disables the row (including zero-initialized structs);
+ * set enabled = 1 to enable. current != 0 preselects the row.
+ */
+typedef struct {
+    const char* id;
+    const char* text;
+    int enabled;
+    int current;
+} sdlgui_list_dialog_item_t;
+
+/*
+ * Creates a centered dialog, adds it to the manager as a top-level
+ * overlay and returns its handle. title/prompt NULL -> "". width/height
+ * <= 0 selects the default 460x340. NULL items with item_count > 0
+ * returns NULL + sdlgui_last_error().
+ */
+sdlgui_element_t sdlgui_list_dialog_create(sdlgui_t gui,
+                                           const char* title,
+                                           const char* prompt,
+                                           const sdlgui_list_dialog_item_t* items,
+                                           size_t item_count,
+                                           int width, int height);
+sdlgui_element_t sdlgui_choice_dialog_create(sdlgui_t gui,
+                                             const char* title,
+                                             const char* prompt,
+                                             const sdlgui_list_dialog_item_t* items,
+                                             size_t item_count,
+                                             int width, int height);
+
+void             sdlgui_list_dialog_set_title(sdlgui_element_t e, const char* title);
+const char*      sdlgui_list_dialog_get_title(sdlgui_element_t e);
+size_t           sdlgui_list_dialog_get_title_buf(sdlgui_element_t e,
+                                                  char* buf, size_t buf_len);
+void             sdlgui_list_dialog_set_prompt(sdlgui_element_t e, const char* prompt);
+const char*      sdlgui_list_dialog_get_prompt(sdlgui_element_t e);
+size_t           sdlgui_list_dialog_get_prompt_buf(sdlgui_element_t e,
+                                                   char* buf, size_t buf_len);
+void             sdlgui_list_dialog_set_items(sdlgui_element_t e,
+                                              const sdlgui_list_dialog_item_t* items,
+                                              size_t item_count);
+size_t           sdlgui_list_dialog_get_item_count(sdlgui_element_t e);
+int              sdlgui_list_dialog_get_selected_index(sdlgui_element_t e); /* -1 none */
+/* Legacy pointer to thread-local copy; NULL when nothing is selected. */
+const char*      sdlgui_list_dialog_get_selected_id(sdlgui_element_t e);
+size_t           sdlgui_list_dialog_get_selected_id_buf(sdlgui_element_t e,
+                                                        char* buf, size_t buf_len);
+int              sdlgui_list_dialog_set_selected_id(sdlgui_element_t e, const char* id);
+int              sdlgui_list_dialog_confirm(sdlgui_element_t e);
+void             sdlgui_list_dialog_set_button_labels(sdlgui_element_t e,
+                                                      const char* ok_label,
+                                                      const char* cancel_label);
+
+/* id/text pointers are valid only during callback execution. */
+typedef void (*sdlgui_list_dialog_select_callback_t)(sdlgui_element_t element,
+                                                     const char* id,
+                                                     size_t index,
+                                                     void* userdata);
+void sdlgui_list_dialog_set_on_select(sdlgui_element_t e,
+                                      sdlgui_list_dialog_select_callback_t cb,
+                                      void* userdata);
+void sdlgui_list_dialog_set_on_cancel(sdlgui_element_t e,
+                                      sdlgui_callback_t cb, void* userdata);
+void sdlgui_list_dialog_set_on_selection_change(sdlgui_element_t e,
+                                                sdlgui_list_dialog_select_callback_t cb,
+                                                void* userdata);
+
+/* ═══════════════════════════════════════════════════════════════════
+   Pillar 3: pointer callbacks, drag gestures and cursor shapes
+   ═══════════════════════════════════════════════════════════════ */
+
+typedef enum {
+    SDLGUI_POINTER_BUTTON_NONE   = 0,
+    SDLGUI_POINTER_BUTTON_LEFT   = 1,
+    SDLGUI_POINTER_BUTTON_MIDDLE = 2,
+    SDLGUI_POINTER_BUTTON_RIGHT  = 3,
+    SDLGUI_POINTER_BUTTON_OTHER  = 4
+} sdlgui_pointer_button_t;
+
+/*
+ * Pointer event value passed to callbacks. window_x/window_y are relative to
+ * the GUI window; local_x/local_y are relative to the receiving element
+ * (recomputed per bubbling recipient). wheel_x/wheel_y are 0 for non-wheel
+ * events; click_count is 0 unless the event is a button press/release.
+ */
+typedef struct {
+    int window_x;
+    int window_y;
+    int local_x;
+    int local_y;
+    sdlgui_pointer_button_t button;
+    int click_count;
+    uint32_t modifiers;
+    float wheel_x;
+    float wheel_y;
+} sdlgui_pointer_event_t;
+
+/*
+ * Cursor shapes. The legacy sdlgui_cursor_state_t below already uses
+ * SDLGUI_CURSOR_TEXT = 5, so the text shape enumerator is named
+ * SDLGUI_CURSOR_SHAPE_TEXT = 2; there is no SDLGUI_CURSOR_TEXT alias here.
+ */
+typedef enum {
+    SDLGUI_CURSOR_DEFAULT           = 0,
+    SDLGUI_CURSOR_POINTER           = 1,
+    SDLGUI_CURSOR_SHAPE_TEXT        = 2,
+    SDLGUI_CURSOR_MOVE              = 3,
+    SDLGUI_CURSOR_RESIZE_HORIZONTAL = 4,
+    SDLGUI_CURSOR_RESIZE_VERTICAL   = 5,
+    SDLGUI_CURSOR_CROSSHAIR         = 6,
+    SDLGUI_CURSOR_WAIT              = 7
+} sdlgui_cursor_shape_t;
+
+/*
+ * Pointer callback: returns 1 to consume the event (stops further bubbling
+ * and the legacy handleEvent() propagation for that event), 0 to continue.
+ * Hover callbacks are notifications and ignore the return value. NULL cb
+ * clears the callback. Any element type accepts callbacks.
+ */
+typedef int (*sdlgui_pointer_callback_t)(sdlgui_element_t element,
+                                         const sdlgui_pointer_event_t* event,
+                                         void* userdata);
+
+void sdlgui_element_set_on_pointer_down(sdlgui_element_t e,
+                                        sdlgui_pointer_callback_t cb, void* userdata);
+void sdlgui_element_set_on_pointer_up(sdlgui_element_t e,
+                                      sdlgui_pointer_callback_t cb, void* userdata);
+void sdlgui_element_set_on_pointer_move(sdlgui_element_t e,
+                                        sdlgui_pointer_callback_t cb, void* userdata);
+void sdlgui_element_set_on_wheel(sdlgui_element_t e,
+                                 sdlgui_pointer_callback_t cb, void* userdata);
+void sdlgui_element_set_on_hover_enter(sdlgui_element_t e,
+                                       sdlgui_pointer_callback_t cb, void* userdata);
+void sdlgui_element_set_on_hover_leave(sdlgui_element_t e,
+                                       sdlgui_pointer_callback_t cb, void* userdata);
+/*
+ * Drag callbacks fire on LMB-down / captured motion / LMB-up. A defined drag
+ * callback makes the dispatcher auto-capture the element on LMB-down, so
+ * drag_move keeps firing outside the owner's bounds until the button is
+ * released (or the element is hidden/disabled/deleted).
+ */
+void sdlgui_element_set_on_drag_start(sdlgui_element_t e,
+                                      sdlgui_pointer_callback_t cb, void* userdata);
+void sdlgui_element_set_on_drag_move(sdlgui_element_t e,
+                                     sdlgui_pointer_callback_t cb, void* userdata);
+void sdlgui_element_set_on_drag_end(sdlgui_element_t e,
+                                    sdlgui_pointer_callback_t cb, void* userdata);
+
+/*
+ * Cursor shape requested while the pointer hovers the element. The deepest
+ * non-Default shape in the hovered enabled chain wins. Invalid handles are a
+ * no-op and record sdlgui_last_error(); getters return SDLGUI_CURSOR_DEFAULT.
+ */
+void sdlgui_element_set_cursor_shape(sdlgui_element_t e, sdlgui_cursor_shape_t shape);
+sdlgui_cursor_shape_t sdlgui_element_get_cursor_shape(sdlgui_element_t e);
+sdlgui_cursor_shape_t sdlgui_get_hovered_cursor_shape(sdlgui_t gui);
+sdlgui_cursor_shape_t sdlgui_get_cursor_shape_at(sdlgui_t gui, int x, int y);
+
+/* ═══════════════════════════════════════════════════════════════════
+   Pillar 5: WorldView camera/zoom + Canvas2D ViewTransform
+   ═══════════════════════════════════════════════════════════════════ */
+
+typedef struct {
+    float scale;
+    float offset_x;
+    float offset_y;
+} sdlgui_view_transform_t;
+
+/*
+ * Canvas2D persistent base view transform: world/view commands map to
+ * canvas-local pixels as screen = world * scale + {offset_x, offset_y}.
+ * Invalid handles are a no-op and record sdlgui_last_error(); the getter
+ * writes identity {1, 0, 0} on error (or leaves out untouched when NULL).
+ */
+void sdlgui_canvas2d_set_view_transform(sdlgui_element_t e,
+                                        float scale, float offset_x, float offset_y);
+void sdlgui_canvas2d_get_view_transform(sdlgui_element_t e,
+                                        sdlgui_view_transform_t* out);
+void sdlgui_canvas2d_clear_view_transform(sdlgui_element_t e);
+
+/*
+ * WorldView: camera viewport over 2D world content (world -> screen:
+ * screen = (world - camera) * zoom). All functions type-check the handle
+ * and record sdlgui_last_error() on null/type mismatch. Getters return
+ * safe defaults (0 for size/camera/counters, 1 for zoom, 1/0 for flags);
+ * invalid camera/world_to_screen/screen_to_world outputs are written as 0
+ * where the pointer is non-NULL, and get_view_transform writes identity.
+ * create_canvas_content returns a Canvas2D owned by the view (never free it
+ * separately); repeated calls return the same existing canvas. NULL +
+ * error for a bad handle/wrong type.
+ */
+sdlgui_element_t sdlgui_world_view_create(sdlgui_t gui, sdlgui_element_t parent,
+                                          int x, int y, int w, int h);
+void  sdlgui_world_view_set_world_size(sdlgui_element_t e, int w, int h);
+int   sdlgui_world_view_get_world_width(sdlgui_element_t e);
+int   sdlgui_world_view_get_world_height(sdlgui_element_t e);
+void  sdlgui_world_view_set_camera(sdlgui_element_t e, int x, int y);
+void  sdlgui_world_view_get_camera(sdlgui_element_t e, int* x, int* y);
+void  sdlgui_world_view_pan_by(sdlgui_element_t e, int dx, int dy);
+void  sdlgui_world_view_pan_by_screen(sdlgui_element_t e, int dx, int dy);
+void  sdlgui_world_view_center_on(sdlgui_element_t e, int world_x, int world_y);
+void    sdlgui_world_view_set_zoom(sdlgui_element_t e, float zoom);
+float   sdlgui_world_view_get_zoom(sdlgui_element_t e);
+void    sdlgui_world_view_set_zoom_limits(sdlgui_element_t e,
+                                          float min_zoom, float max_zoom);
+float   sdlgui_world_view_get_min_zoom(sdlgui_element_t e);
+float   sdlgui_world_view_get_max_zoom(sdlgui_element_t e);
+void    sdlgui_world_view_zoom_by(sdlgui_element_t e, float factor);
+void    sdlgui_world_view_zoom_at(sdlgui_element_t e, int viewport_x,
+                                  int viewport_y, float factor);
+void    sdlgui_world_view_get_view_transform(sdlgui_element_t e,
+                                             sdlgui_view_transform_t* out);
+void    sdlgui_world_view_world_to_screen(sdlgui_element_t e,
+                                          int world_x, int world_y,
+                                          int* sx, int* sy);
+void    sdlgui_world_view_screen_to_world(sdlgui_element_t e,
+                                          int screen_x, int screen_y,
+                                          int* wx, int* wy);
+void    sdlgui_world_view_set_pan_by_drag_enabled(sdlgui_element_t e, int enabled);
+int     sdlgui_world_view_is_pan_by_drag_enabled(sdlgui_element_t e);
+void    sdlgui_world_view_set_wheel_zoom_enabled(sdlgui_element_t e, int enabled);
+int     sdlgui_world_view_is_wheel_zoom_enabled(sdlgui_element_t e);
+void    sdlgui_world_view_set_wheel_zoom_factor(sdlgui_element_t e, float factor);
+float   sdlgui_world_view_get_wheel_zoom_factor(sdlgui_element_t e);
+sdlgui_element_t sdlgui_world_view_create_canvas_content(sdlgui_element_t e);
+sdlgui_element_t sdlgui_world_view_get_canvas_content(sdlgui_element_t e);
+/* Camera callback receives the WorldView handle. NULL cb clears it. */
+void    sdlgui_world_view_set_on_camera_changed(sdlgui_element_t e,
+                                                sdlgui_callback_t cb, void* userdata);
+
+/* ═══════════════════════════════════════════════════════════════════
+   ModalDialog hardening: button roles, modality queries, scrim
+   ═══════════════════════════════════════════════════════════════════ */
+
+/*
+ * Dialog button role consumed by ModalDialog's Enter/Esc path:
+ * Enter activates the Default-role button, Esc activates Cancel (or the
+ * dialog's cancel fallback when no Cancel-role button exists).
+ */
+typedef enum {
+    SDLGUI_DIALOG_BUTTON_ROLE_NONE = 0,
+    SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT,
+    SDLGUI_DIALOG_BUTTON_ROLE_CANCEL
+} sdlgui_dialog_button_role_t;
+
+/*
+ * Role accessors apply to any element. Invalid handles are a no-op
+ * (setter) or return ROLE_NONE (getter) and record sdlgui_last_error().
+ * Unknown enum values are treated as ROLE_NONE.
+ */
+void sdlgui_element_set_dialog_button_role(sdlgui_element_t e,
+                                           sdlgui_dialog_button_role_t role);
+sdlgui_dialog_button_role_t sdlgui_element_get_dialog_button_role(sdlgui_element_t e);
+
+/*
+ * Modality queries. sdlgui_element_is_modal returns 1 only for open,
+ * visible, non-deleting modal dialogs (ModalDialog::isModal()); 0 otherwise
+ * or on a bad handle (+ last_error). sdlgui_get_active_modal returns the
+ * topmost active modal, NULL when none (+ last_error only for a null gui).
+ */
+int              sdlgui_element_is_modal(sdlgui_element_t e);
+sdlgui_element_t sdlgui_get_active_modal(sdlgui_t gui);
+
+/*
+ * Programmatic button activation (same path as Enter/Esc role activation).
+ * Returns 1 when the button was eligible and onClick was delivered; returns
+ * 0 when disabled, hidden (including via an ancestor), deleting, or on a
+ * bad handle (bad handles also record sdlgui_last_error()).
+ */
+int sdlgui_button_perform_click(sdlgui_element_t e);
+
+/*
+ * Optional full-viewport scrim behind any ModalDialog-derived dialog
+ * (DialogBox, ListDialog, FormDialog, FileDialog, ColorDialog, ...).
+ * Disabled by default; default color is {0, 0, 0, 128}. Invalid handles are
+ * a no-op and record sdlgui_last_error(); getters return 0 /
+ * {0, 0, 0, 128}.
+ */
+void      sdlgui_dialog_set_scrim_enabled(sdlgui_element_t e, int enabled);
+int       sdlgui_dialog_is_scrim_enabled(sdlgui_element_t e);
+void      sdlgui_dialog_set_scrim_color(sdlgui_element_t e, SDL_Color color);
+SDL_Color sdlgui_dialog_get_scrim_color(sdlgui_element_t e);
+
 #ifdef __cplusplus
 }
 #endif

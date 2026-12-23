@@ -17,7 +17,37 @@
       {"type": "ScrollArea", "x": 250, "y": 180, "width": 200, "height": 150,
        "contentWidth": 400, "contentHeight": 600},
       {"type": "Image", "x": 10, "y": 330, "width": 100, "height": 50,
-       "scaleMode": "Stretch", "nearest": true}
+       "scaleMode": "Stretch", "nearest": true},
+      {"type": "Label", "id": "wrapped", "x": 10, "y": 10, "text": "Wrapped label",
+       "wrapWidth": 120, "autoHeight": false},
+      {"type": "TextArea", "id": "theme_area", "x": 10, "y": 40, "width": 200, "height": 100,
+       "text": "hello", "useThemeFont": true, "scrollbarVisible": false},
+      {"type": "ListView", "id": "meta_list", "x": 10, "y": 150, "width": 220, "height": 120,
+       "rowHeight": 24,
+       "items": [
+         "plain",
+         {"text": "disabled", "id": "row2", "enabled": false, "backgroundColor": "#112233",
+          "textColor": "68,85,102", "icon": "star"},
+         {"text": "current", "id": "row3", "current": true}
+       ]},
+      {"type": "Canvas2D", "id": "canvas2d", "x": 250, "y": 10, "width": 200, "height": 150,
+       "styles": [{"state": "Normal", "backgroundColor": "#102030", "borderWidth": 2}],
+       "children": [
+         {"type": "Label", "id": "canvas_label", "x": 5, "y": 5, "text": "inside"}
+       ]},
+      {"type": "StringGrid", "id": "rows_grid", "x": 250, "y": 200, "width": 300, "height": 120,
+       "rows": [
+         {"cells": ["a", "b"], "id": "r1", "current": true},
+         {"cells": ["c", "d"], "id": "r2", "selected": true, "enabled": false,
+          "backgroundColor": "#010203", "textColor": "#040506", "icon": "ico"}
+       ]},
+      {"type": "ListDialog", "id": "choice_dialog", "x": 20, "y": 20, "width": 420, "height": 280,
+       "title": "Choose", "prompt": "Pick one",
+       "items": [
+         "plain",
+         {"text": "disabled", "id": "ld2", "enabled": false},
+         {"text": "current", "id": "ld3", "current": true}
+       ]}
     ]
   }
 }

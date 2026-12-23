@@ -133,7 +133,7 @@ wycentruj ręcznie po `setText`.
 
 ### Tracked ownership, buildery i style (`ui_helpers`)
 
-Trzy najczęściej powtarzane wzorce z 70 przykładów, zamknięte w helperach
+Trzy najczęściej powtarzane wzorce z 73 przykładów, zamknięte w helperach
 (przykłady 04/05/06/10/36/42/44/49/51/55):
 
 ```cpp
@@ -240,17 +240,32 @@ Kotwice (`resources.md`): enum per oś (`HAnchor`/`VAnchor`) + marginesy
 w pikselach (int) — np. `Anchor::center()`, `Anchor::fill(10)`,
 `Anchor::bottomRightAt(12, 34)`, `Anchor::topCenter(40)`.
 
-## 6. Okna dialogowe (overlay)
+**Automatyczny relayout**: nie wołaj ręcznie `relayout_now()` po każdej
+zmianie. Zmiany widoczności, rozmiaru, anchorów, docków, layout managera i
+dzieci same wołają `invalidateLayout()` i są przeliczane przez
+`flushLayout()` w `update()`/`render()` (oraz w C API przez
+`sdlgui_flush_layout`). `relayoutNow()`/`sdlgui_relayout_now()` zostaw na
+przypadki, gdy geometria musi być gotowa natychmiast w tym samym callbacku;
+szczegóły: [layouts.md](layouts.md).
 
-`DialogBox`, `FileDialog`, `ColorDialog`, `FormDialog` (wspólna baza
-`ModalDialog`) i helper `MessageBox` to widgety overlay — renderują się
-nad resztą interfejsu i przechwytują fokus. Najprościej przez statyczne fabryki:
+## 6. Okna dialogowe (overlay i modal)
+
+`DialogBox`, `FileDialog`, `ColorDialog`, `FormDialog`, `ListDialog`/`ChoiceDialog`
+(wspólna baza `ModalDialog`) i helper `MessageBox` to widgety overlay — renderują
+się nad resztą interfejsu. Otwarty, widoczny dialog jest **aktywnym modalem**
+(`isModal()`): blokuje tło (mysz, kółko, klawiatura, skróty menu, hover/kursor),
+łapie Tab/Shift+Tab w swoim poddrzewie i zapisuje/przywraca fokus. Najwyższy
+modal wygrywa przy zagnieżdżeniu. Role `DialogButtonRole::Default`/`Cancel`
+(Enter/Esc) uruchamiają przyciski przez `Button::performClick()`; opcjonalny
+scrim włącza się `setScrimEnabled(true)` (domyślnie wyłączony).
+
+Najprościej przez statyczne fabryki:
 
 ```cpp
 // komunikat informacyjny
 MessageBox::showInfo(manager, "Operacja zakończona sukcesem");
 
-// pytanie z odpowiedzią Tak/Nie
+// pytanie z odpowiedzią Tak/Nie (Enter = Default/Tak, Esc = -1)
 MessageBox::showQuestion(manager, "Zapisać zmiany?", [] {
     /* zapisz */
 }, [] {
@@ -262,9 +277,16 @@ auto dlg = DialogBox::createWithTitle(manager, "Tytuł", "Treść",
                                       {"OK", "Anuluj"},
                                       [](int index) { /* 0 = OK, 1 = Anuluj */ });
 manager.addElement(std::move(dlg));
+
+// wybór jednej pozycji z listy (wynik: indeks lub -1)
+ListDialog* pick = ListDialog::create(manager, "Cel", "Wybierz pozycję", {
+    {"north", "North", true, false},
+    {"south", "South", true, true},
+});
+pick->setOnSelect([](ListDialog* d, const std::string& id, size_t index) { /* ... */ });
 ```
 
-Szczegóły: [composites.md](composites.md).
+Szczegóły: [composites.md](composites.md), [widgets/ListDialog.md](widgets/ListDialog.md).
 
 ## 7. Renderer GPU (ShaderPanel)
 
@@ -366,7 +388,123 @@ bool MyWidget::onDragMove(int x, int y) override {  // także poza bounds
 }
 ```
 
-## 10. Typowe pułapki
+## 10. Automatyczny relayout (bez ręcznego `relayout_now()`)
+
+Po zmianach layoutu (`setVisible`, `setSize`, `setAnchor`, `setDock`,
+`setLayoutManager`, `addChild`, `clearChildren`) nie wywołuj ręcznie
+`manager.relayoutNow()`: elementy same oznaczają poddrzewo przez
+`invalidateLayout()`, a `GUIManager::update()` i `render()` wykonują
+`flushLayout()` przed rysowaniem. `relayoutNow()`/`flushLayout()` są
+dostępne jawnie (np. gdy chcesz odczytać geometrię od razu w tym samym
+callbacku); widgety zmieniające rozmiar treści (np. `Label` z `setWrapWidth`)
+wywołują `invalidateLayout()` po przeliczeniu rozmiaru. Szczegóły i tabela
+operacji: [layouts.md](layouts.md).
+
+## 11. Dialogi modalne i ListDialog/ChoiceDialog
+
+- Dialogi otwarte i widoczne są aktywnymi modalami: blokują zdarzenia poza
+  poddrzewem, łapią Tab/Shift+Tab i zapisują/przywracają fokus (również przy
+  ukryciu, odłączeniu i `cleanup()`). Zagnieżdżone dialogi tworzą stos —
+  wygrywa najwyższy; zamknięcie wraca do poprzedniego modala.
+- `Enter`/`KP_ENTER` uruchamia przycisk `DialogButtonRole::Default`, `Esc`
+  przycisk `Cancel` (albo fallback `onConfirm()`/`onCancel()`). Ustawiaj role
+  przez `setDialogButtonRole` (C++), `setDefaultButton`/`setCancelButton`
+  (`FormDialog`), albo korzystaj z automatycznego przypisania w `DialogBox`.
+- Scrim: `dialog->setScrimEnabled(true); dialog->setScrimColor({0,0,0,140});`
+  — pełnoekranowa zasłona za dialogiem (domyślnie wyłączona).
+- `ListDialog`/`ChoiceDialog` (`ModalDialog` + `ListView` + OK/Cancel):
+  pozycje `{id, text, enabled, current}`, wynik `getResult()` = indeks
+  potwierdzonej pozycji lub `-1`; wyłączone wiersze są pomijane, a brak
+  wybieralnej pozycji czyni potwierdzenie no-opem. Fabryka `create` dodaje
+  dialog jako top-level overlay i ustawia fokus na liście. Pełny opis:
+  [widgets/ListDialog.md](widgets/ListDialog.md).
+
+## 12. Canvas2D — retained direct-render i `onPaint`
+
+`Canvas2D` trzyma listę komend w lokalnych współrzędnych i odtwarza ją w
+każdym `drawDirect()` (bez cache'u renderowania). Dwa warianty użycia:
+
+```cpp
+// statyczna lista: buduj raz (po każdej zmianie wołaj clear()/dodaj komendy)
+canvas->fillRect(10, 10, 80, 40, {220, 80, 80, 255});
+canvas->line(0, 0, 200, 120, {240, 240, 240, 255}, 2.0f);
+
+// dynamiczna scena: przebudowa z onPaint, gdy lista jest brudna
+canvas->setOnPaint([](Canvas2D* c) {
+    c->clear();
+    c->fillRect(0, 0, 320, 200, {24, 26, 32, 255});
+});
+canvas->markCommandsDirty();   // wymuś ponowne wywołanie onPaint
+```
+
+`clear()` i dodanie komendy oznaczają listę jako brudną; `setOnPaint` jest
+wołany raz na brudne malowanie i może odbudować listę w tej samej klatce.
+Stosy `pushClip`/`popClip` i `pushTransform`/`popTransform` oraz bazowy
+`ViewTransform` (`setViewTransform`) składają się z komendami; nie nadużywaj
+tysięcy prymitywów — koszt rośnie liniowo. Pełny opis:
+[widgets/Canvas2D.md](widgets/Canvas2D.md).
+
+## 13. WorldView — zoom, gesty i zawartość świata
+
+- `WorldView` mapuje `screen = (world - camera) * zoom`; pan/zoom z kodu:
+  `setCamera`, `panBy` (world units), `panByScreen` (piksele ekranu),
+  `centerOn`, `setZoom`/`zoomBy`/`zoomAt`, `setZoomLimits` (domyślnie
+  0.25..8), `getViewTransform`, `worldToScreen`/`screenToWorld` (lokalne
+  viewportu, z zoomem).
+- Wbudowane gesty: LMB/MMB drag na tle panuje 1:1 ekranowo (z capture i
+  działaniem poza widgetem), kółko zoomuje wokół kursora
+  (`factor = wheelZoomFactor ^ wheelY`). Kliknięcia dzieci świata są
+  zostawiane dziecku. Klawiatura nie jest wbudowana — wołaj `panBy` w
+  obsłudze klawiszy.
+- `addWorldChild()` pozostaje 1:1 przesuwane kamerą i **nie skaluje się** przy
+  `zoom != 1`. Do pełnego zoomowanego renderowania użyj
+  `createCanvasContent()` (albo `addCanvasContent`): canvas jest dzieckiem
+  przycinanego viewportu, ma synchronizowany `ViewTransform` i komendy piszesz
+  w koordynatach świata (mapują się dokładnie jak `worldToScreen()`).
+- `setOnCameraChanged(cb)` odpala się tylko przy rzeczywistej zmianie
+  kamery/zoomu (no-opy i clamp nie); zmiany reentrantne dostają follow-up.
+- Pełny opis: [widgets/WorldView.md](widgets/WorldView.md), przykład:
+  `examples/72_world_zoom.cpp`.
+
+## 14. Callbacki wskaźnika, drag i kształt kursora
+
+```cpp
+element->setOnPointerDown([](GUIElement*, const PointerEvent& e) {
+    return e.button == PointerButton::Left;   // true = konsumuje
+});
+element->setOnDragMove([](GUIElement*, const PointerEvent& e) {
+    // Jedyne źródło przesunięcia: e.localX/localY (również poza bounds)
+    return true;
+});
+element->setCursorShape(CursorShape::ResizeHorizontal);
+```
+
+- `setOnPointerDown/Up/Move/Wheel` bąbelkują od najgłębszego trafionego
+  elementu do przodków (tylko efektywnie widoczne i włączone, z aktywnym
+  łańcuchem przodków); `true` konsumuje zdarzenie i pomija dalsze
+  bąbelkowanie oraz legacy `handleEvent()`. `localX/localY` są liczone per
+  odbiorca, `windowX/windowY` są współrzędnymi okna, `wheelX/wheelY` tylko dla
+  kółka.
+- `setOnHoverEnter/Leave` to notyfikacje (wynik ignorowany); wyjścia lecą
+  przed wejściami, najgłębsze pierwsze.
+- `setOnDragStart/Move/End`: LMB-down na elemencie z callbackiem drag
+  automatycznie przechwytuje mysz (`moveOutside = true`,
+  `autoReleaseOnUp = true`); `onDragMove` trwa poza bounds do puszczenia LMB
+  (lub ukrycia/wyłączenia/usunięcia elementu). Nie łącz własnego dragu z
+  ręcznym `captureMouse`, jeśli wystarczą callbacki `onDrag*`.
+- `setCursorShape(CursorShape)` wygrywa najgłębszy nie-`Default` kształt w
+  łańcuchu hoverowanych, włączonych elementów; `manager.getHoveredCursorShape()`
+  i `manager.getCursorShapeAt(x, y)` pozwalają odczytać wynik. Kształt
+  systemowy jest ustawiany przy ruchu, chyba że overlay `Cursor` przejął
+  kursor.
+- C API: `sdlgui_pointer_button_t`, `sdlgui_pointer_event_t`,
+  `sdlgui_pointer_callback_t`, `sdlgui_element_set_on_pointer_*`/
+  `set_on_wheel`/`set_on_hover_*`/`set_on_drag_*`, `sdlgui_cursor_shape_t`
+  (kształt tekstowy to `SDLGUI_CURSOR_SHAPE_TEXT`; historyczne
+  `SDLGUI_CURSOR_TEXT = 5` należy do `sdlgui_cursor_state_t`) — patrz
+  [c_api.md](c_api.md).
+
+## 15. Typowe pułapki
 
 | Problem | Przyczyna i rozwiązanie |
 |---------|--------------------------|
@@ -382,3 +520,8 @@ bool MyWidget::onDragMove(int x, int y) override {  // także poza bounds
 | Dialog nie łapie fokusu | Dialogi są overlayami — elementy spoza aktywnego overlayu nie dostają fokusu Tab; nie twórz dialogów w środku innego overlayu |
 | Widget nie dostaje ruchu poza bounds | Użyj `captureMouse(true)` i przenieś semantykę dragu do `onDragMove()`; nie parsuj motion w `handleSelf()` |
 | Fokus przeskakuje po kliknięciu Buttona | Oczekiwane od punktu 1: klik nie jest focus-stealem; fokus ustawiaj przez `requestFocus`/Tab |
+| Układ nie przelicza się po zmianie widoczności/rozmiaru | Nie wołaj ręcznego `relayout_now()` — sprawdź, czy `update()`/`render()` jest w pętli (`flushLayout()`), albo wymuś `manager.flushLayout()`/`invalidateLayout()`; patrz [layouts.md](layouts.md) |
+| Tło reaguje pod dialogiem | Dialog jest modalem tylko gdy jest top-level, otwarty i widoczny (`isModal()`); ukryty/niemodalny overlay nie blokuje. ListDialog/DialogBox dodawaj jako top-level |
+| Dialog wygrywa z innym dialogiem | Wygraj najwyższy (ostatni dodany) aktywny modal; zagnieżdżone dialogi wracają fokusem do poprzedniego po zamknięciu |
+| Callback wskaźnika nie dostaje ruchu poza widgetem | Użyj `setOnDragStart/Move/End` (auto-capture) albo `captureMouse(true)` + `onDragMove(x, y)` |
+| `WorldView` nie skaluje dzieci przy zoomie | `addWorldChild()` jest 1:1 przesuwane kamerą; do zoomu użyj `createCanvasContent()` i rysuj komendy w koordynatach świata |

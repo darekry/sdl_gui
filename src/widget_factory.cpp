@@ -4,8 +4,10 @@
 #include "arc_container.hpp"
 #include "button.hpp"
 #include "canvas.hpp"
+#include "canvas2d.hpp"
 #include "checkbox.hpp"
 #include "combobox.hpp"
+#include "composite/list_dialog.hpp"
 #include "constants.hpp"
 #include "gui_manager.hpp"
 #include "image.hpp"
@@ -46,6 +48,7 @@ std::pair<int, int> fallbackSize(ComponentType t) {
         case ComponentType::Image:         return {100, 100};
         case ComponentType::ComboBox:      return {150, 30};
         case ComponentType::Canvas:        return {200, 200};
+        case ComponentType::Canvas2D:      return {320, 240};
         case ComponentType::StringGrid:    return {400, 300};
         case ComponentType::ListView:      return {200, 200};
         case ComponentType::ProgressBar:   return {200, 30};
@@ -53,6 +56,7 @@ std::pair<int, int> fallbackSize(ComponentType t) {
         case ComponentType::WorldView:    return {300, 200};
         case ComponentType::ArcContainer:  return {200, 200};
         case ComponentType::MenuBar:       return {800, 24};
+        case ComponentType::ListDialog:    return {ListDialog::kDefaultWidth, ListDialog::kDefaultHeight};
         default:                           return {100, 50};
     }
 }
@@ -76,11 +80,13 @@ bool constructible(ComponentType t) {
         case ComponentType::AnimatedImage:
         case ComponentType::Image:
         case ComponentType::Canvas:
+        case ComponentType::Canvas2D:
         case ComponentType::ProgressBar:
         case ComponentType::ScrollArea:
         case ComponentType::WorldView:
         case ComponentType::ArcContainer:
         case ComponentType::MenuBar:
+        case ComponentType::ListDialog:
             return true;
         default:
             return false;
@@ -105,8 +111,8 @@ std::vector<std::string_view> WidgetFactory::knownTypes() {
     return {"Panel", "Button",     "Label",      "Checkbox",    "RadioButton",
             "RadioGroup", "Slider", "RangeSlider", "StringGrid", "ListView",
             "TextInput",  "TextArea", "ComboBox",  "TabControl", "AnimatedImage",
-            "Image",      "Canvas",   "ProgressBar", "ScrollArea", "WorldView", "ArcContainer",
-            "MenuBar"};
+            "Image",      "Canvas",   "Canvas2D",  "ProgressBar", "ScrollArea", "WorldView",
+            "ArcContainer", "MenuBar", "ListDialog"};
 }
 
 std::unique_ptr<GUIElement> WidgetFactory::createBare(GUIManager& manager,
@@ -123,19 +129,6 @@ std::unique_ptr<GUIElement> WidgetFactory::createBare(GUIManager& manager,
     props.y = y;
     props.w = w;
     props.h = h;
-    // Bare = defaults only. Widget-specific fallbacks (e.g. Slider 100x20
-    // when w/h are 0) live in create() so both paths share them.
-    switch (type) {
-        case ComponentType::Label:
-            return std::make_unique<Label>(manager, x, y, "", -1);
-        case ComponentType::TextArea:
-            return std::make_unique<TextArea>(manager, x, y, w, h,
-                                              constants::kDefaultFontPath, 16);
-        case ComponentType::TabControl:
-            return std::make_unique<TabControl>(manager, x, y, w, h, 30);
-        default:
-            break;
-    }
     return create(manager, type, props);
 }
 
@@ -159,7 +152,10 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
             return std::make_unique<Button>(manager, x, y, p.w, p.h, p.text);
         }
         case ComponentType::Label: {
-            return std::make_unique<Label>(manager, x, y, p.text, p.fontSize);
+            auto label = std::make_unique<Label>(manager, x, y, p.text, p.fontSize);
+            if (p.wrapWidth != 0) label->setWrapWidth(p.wrapWidth);
+            if (!p.autoHeight) label->setAutoHeight(false);
+            return label;
         }
         case ComponentType::Checkbox: {
             auto c = std::make_unique<Checkbox>(manager, x, y, p.w, p.h);
@@ -200,7 +196,8 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
         case ComponentType::StringGrid: {
             auto g = std::make_unique<StringGrid>(manager, x, y,
                                                   p.w > 0 ? p.w : 400, p.h > 0 ? p.h : 300,
-                                                  p.rowCount, p.colCount);
+                                                  p.hasGridRows ? 0 : p.rowCount,
+                                                  p.hasGridRows ? 0 : p.colCount);
             g->setShowRowHeaders(p.showRowHeaders);
             g->setShowColumnHeaders(p.showColumnHeaders);
             g->setEditable(p.editable);
@@ -209,17 +206,79 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
             if (p.rowHeaderWidth >= 0) g->setRowHeaderWidth(p.rowHeaderWidth);
             if (p.hasHScroll) g->setHorizontalScrollEnabled(p.hScrollEnabled);
             if (p.hasVScroll) g->setVerticalScrollEnabled(p.vScrollEnabled);
+            if (p.hasGridRows) {
+                std::vector<GridRow> rows;
+                rows.reserve(p.gridRows.size());
+                for (const auto& spec : p.gridRows) {
+                    GridRow row;
+                    row.cells = spec.cells;
+                    row.metadata.id = spec.id;
+                    row.metadata.enabled = spec.enabled;
+                    row.metadata.selected = spec.selected;
+                    row.metadata.current = spec.current;
+                    row.metadata.backgroundColor = spec.backgroundColor;
+                    row.metadata.textColor = spec.textColor;
+                    row.metadata.icon = spec.icon;
+                    rows.push_back(std::move(row));
+                }
+                g->setRows(std::move(rows));
+                size_t selectedRow = SIZE_MAX;
+                for (size_t i = 0; i < p.gridRows.size(); ++i) {
+                    if (p.gridRows[i].current && p.gridRows[i].enabled) { selectedRow = i; break; }
+                }
+                if (selectedRow == SIZE_MAX) {
+                    for (size_t i = 0; i < p.gridRows.size(); ++i) {
+                        if (p.gridRows[i].selected && p.gridRows[i].enabled) { selectedRow = i; break; }
+                    }
+                }
+                if (selectedRow != SIZE_MAX && selectedRow < g->getRowCount()) {
+                    g->setRowSelected(selectedRow, true);
+                }
+            }
             return g;
         }
         case ComponentType::ListView: {
             auto lv = std::make_unique<ListView>(manager, x, y,
                                                  p.w > 0 ? p.w : 200, p.h > 0 ? p.h : 200);
             if (p.rowHeight >= 0) lv->setRowHeight(p.rowHeight);
-            for (const auto& item : p.items) {
-                if (!item.empty()) lv->addItem(item);
+            if (!p.listItems.empty()) {
+                std::vector<ListView::Item> items;
+                items.reserve(p.listItems.size());
+                for (const auto& spec : p.listItems) {
+                    ListView::Item item;
+                    item.text = spec.text;
+                    item.metadata.id = spec.id;
+                    item.metadata.enabled = spec.enabled;
+                    item.metadata.selected = spec.selected;
+                    item.metadata.current = spec.current;
+                    item.metadata.backgroundColor = spec.backgroundColor;
+                    item.metadata.textColor = spec.textColor;
+                    item.metadata.icon = spec.icon;
+                    items.push_back(std::move(item));
+                }
+                lv->setItems(std::move(items));
+            } else {
+                for (const auto& item : p.items) {
+                    if (!item.empty()) lv->addItem(item);
+                }
             }
-            if (p.hasSelectedIndex && p.selectedIndex >= 0) {
-                lv->setSelectedRow(static_cast<size_t>(p.selectedIndex));
+            if (p.hasSelectedIndex) {
+                if (p.selectedIndex >= 0) {
+                    lv->setSelectedRow(static_cast<size_t>(p.selectedIndex));
+                }
+            } else {
+                size_t selectedRow = SIZE_MAX;
+                for (size_t i = 0; i < p.listItems.size(); ++i) {
+                    if (p.listItems[i].current && p.listItems[i].enabled) { selectedRow = i; break; }
+                }
+                if (selectedRow == SIZE_MAX) {
+                    for (size_t i = 0; i < p.listItems.size(); ++i) {
+                        if (p.listItems[i].selected && p.listItems[i].enabled) { selectedRow = i; break; }
+                    }
+                }
+                if (selectedRow != SIZE_MAX && selectedRow < lv->getItemCount()) {
+                    lv->setSelectedRow(selectedRow);
+                }
             }
             return lv;
         }
@@ -234,12 +293,19 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
             const std::string& fontPath =
                 p.fontPath.empty() ? constants::kDefaultFontPath : p.fontPath;
             const int fontSize = p.fontSize >= 0 ? p.fontSize : 16;
-            auto ta = std::make_unique<TextArea>(manager, x, y,
-                                                 p.w > 0 ? p.w : 200, p.h > 0 ? p.h : 150,
-                                                 fontPath, fontSize);
+            const int width = p.w > 0 ? p.w : 200;
+            const int height = p.h > 0 ? p.h : 150;
+            std::unique_ptr<TextArea> ta;
+            if (p.useThemeFont) {
+                ta = std::make_unique<TextArea>(manager, x, y, width, height);
+            } else {
+                ta = std::make_unique<TextArea>(manager, x, y, width, height,
+                                                fontPath, fontSize);
+            }
             if (!p.text.empty()) ta->setText(std::string_view(p.text));
             ta->setWordWrap(p.wordWrap);
             ta->setLocked(p.locked);
+            if (!p.scrollbarVisible) ta->setScrollbarVisible(false);
             return ta;
         }
         case ComponentType::ComboBox: {
@@ -304,6 +370,10 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
             return std::make_unique<Canvas>(manager, x, y,
                                             p.w > 0 ? p.w : 100, p.h > 0 ? p.h : 100);
         }
+        case ComponentType::Canvas2D: {
+            return std::make_unique<Canvas2D>(manager, x, y,
+                                              p.w > 0 ? p.w : 320, p.h > 0 ? p.h : 240);
+        }
         case ComponentType::ProgressBar: {
             auto pb = std::make_unique<ProgressBar>(manager, x, y,
                                                     p.w > 0 ? p.w : 200, p.h > 0 ? p.h : 30);
@@ -332,6 +402,42 @@ std::unique_ptr<GUIElement> WidgetFactory::create(GUIManager& manager,
         case ComponentType::MenuBar: {
             return std::make_unique<MenuBar>(manager, x, y,
                                              p.w > 0 ? p.w : 800, p.h);
+        }
+        case ComponentType::ListDialog: {
+            const int width = p.w > 0 ? p.w : ListDialog::kDefaultWidth;
+            const int height = p.h > 0 ? p.h : ListDialog::kDefaultHeight;
+            auto dialog = std::make_unique<ListDialog>(manager, x, y, width, height,
+                                                       p.title, p.prompt);
+            std::vector<ListDialogItem> items;
+            if (!p.listItems.empty()) {
+                items.reserve(p.listItems.size());
+                for (const auto& spec : p.listItems) {
+                    ListDialogItem item;
+                    item.id = spec.id;
+                    item.text = spec.text;
+                    item.enabled = spec.enabled;
+                    item.current = spec.current;
+                    items.push_back(std::move(item));
+                }
+            } else if (!p.items.empty()) {
+                items.reserve(p.items.size());
+                for (const auto& text : p.items) {
+                    if (text.empty()) continue;
+                    ListDialogItem item;
+                    item.text = text;
+                    items.push_back(std::move(item));
+                }
+            }
+            if (p.hasSelectedIndex && p.selectedIndex >= 0 &&
+                static_cast<size_t>(p.selectedIndex) < items.size()) {
+                const size_t target = static_cast<size_t>(p.selectedIndex);
+                if (items[target].enabled) {
+                    for (auto& item : items) item.current = false;
+                    items[target].current = true;
+                }
+            }
+            if (!items.empty()) dialog->setItems(std::move(items));
+            return dialog;
         }
         case ComponentType::WorldView: {
             auto wv = std::make_unique<WorldView>(manager, x, y,

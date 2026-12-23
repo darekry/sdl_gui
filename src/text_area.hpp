@@ -13,6 +13,9 @@
 class TextArea : public TextEditable {
 public:
     TextArea(GUIManager& manager, int x, int y, int w, int h, std::string_view font_path, int font_size);
+    // Theme-font variant: resolves fontName/fontSize from the composed style
+    // (falling back to the theme default style / constants) on every layout.
+    TextArea(GUIManager& manager, int x, int y, int w, int h);
 
     // Text access (override to keep line layout in sync; char-index semantics)
     void setText(std::string_view text) override;
@@ -21,6 +24,20 @@ public:
 
     void setWordWrap(bool enabled);
     bool getWordWrap() const;
+
+    // Effective font (explicit ctor value, or dynamically resolved theme font)
+    [[nodiscard]] std::string getFontPath() const;
+    [[nodiscard]] int getFontSize() const;
+
+    // Vertical scrollbar (custom-drawn in draw(), anchored to the right edge)
+    void setScrollbarVisible(bool visible);
+    [[nodiscard]] bool isScrollbarVisible() const;
+    [[nodiscard]] int getScrollRange() const;
+    [[nodiscard]] int getScrollOffset() const;
+    void setScrollOffset(int offset);
+    // Geometry in widget-local coordinates (for tests / hit testing)
+    [[nodiscard]] SDL_Rect getScrollbarTrackRect() const;
+    [[nodiscard]] SDL_Rect getScrollbarThumbRect() const;
 
     // TextArea-specific callback (argument is TextArea*; forwards base callback)
     void setOnTextChanged(const std::function<void(TextArea*)>& callback);
@@ -33,6 +50,8 @@ public:
     bool onDragMove(int x, int y) override;
     void onMouseCaptureLost() override;
     void renderOverlay(SDL_Renderer* renderer) override;
+    [[nodiscard]] bool hasContextMenu() const override;
+    bool requestContextMenu(int x, int y) override;
     [[nodiscard]] ComponentType getComponentTypeId() const override;
 
 protected:
@@ -44,8 +63,19 @@ protected:
     void markNeedsUpdate() override;
 
 private:
+    void initialize();
     void recalculateLines();
     void refreshTextures();
+    void ensureLayout();
+    SharedFont effectiveFont();
+    int scrollbarGutter() const;
+    int contentWidth() const;
+    int contentHeight(int lineHeight) const;
+    int scrollRangeForLayout(int lineHeight) const;
+    void clampScroll();
+    void drawScrollbar(SDL_Renderer* renderer, int lineHeight);
+    bool handleScrollbarMouseDown(const SDL_Event& e);
+    int scrollOffsetFromThumbY(int mouseY) const;
     // All helpers below operate on char indices (UTF-8 characters, not bytes)
     size_t getLineFromPosition(size_t charPos) const;
     size_t getPositionFromLineAndColumn(size_t line, size_t columnChars) const;
@@ -58,12 +88,31 @@ private:
     std::vector<std::string> m_lines;
     bool m_wordWrap = true;
     std::string m_font_path;
-    int m_font_size;
+    int m_font_size = 16;
+    bool m_use_theme_font = false;
 
     std::vector<TextureManager::TextLease> m_line_textures;
     bool m_needs_texture_update = true;
     int m_scroll_offset_y = 0;
     int m_text_offset_x = 0;
+
+    // Cache of the currently resolved font spec / layout size / text color
+    std::string m_resolved_font_path;
+    int m_resolved_font_size = 0;
+    int m_layout_width = -1;
+    int m_layout_height = -1;
+    bool m_has_last_text_color = false;
+    SDL_Color m_last_text_color{0, 0, 0, 255};
+
+    // Scrollbar state (auto-visible on overflow unless explicitly toggled)
+    bool m_scrollbar_enabled = true;
+    bool m_scrollbar_forced = false;
+    bool m_scrollbar_dragging = false;
+    int m_scrollbar_drag_start_y = 0;
+    int m_scrollbar_drag_start_offset = 0;
+
+    // Locked mode hover tracking (kept separate so base m_isHovered stays false)
+    bool m_locked_hovered = false;
 
     std::function<void(TextArea*)> m_onTextChanged;
 };

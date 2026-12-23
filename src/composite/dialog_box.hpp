@@ -123,6 +123,22 @@ public:
 
     void setTitle(std::string_view title);
 
+    // Fits the dialog to its measured message, buttons, title bar and
+    // padding, then centers it in the viewport. Additive convenience: the
+    // default explicit width/height passed to factories is unchanged until
+    // this is called.
+    void autoSize();
+    void fitToContent() { autoSize(); }
+    [[nodiscard]] LayoutSize getPreferredSize() const;
+
+    // Optional geometry overrides (defaults preserve historical spacing).
+    void setPaddings(int left, int top, int right, int bottom);
+    void setPadding(int padding) { setPaddings(padding, padding, padding, padding); }
+    void setButtonHeight(int height);
+    void setTitleBarHeight(int height);
+
+    [[nodiscard]] bool hasTitleBar() const { return m_hasTitleBar; }
+
     DialogType getDialogType() const { return m_type; }
 
     /// Returns the index of the clicked button (-1 if none)
@@ -132,14 +148,18 @@ public:
 
 protected:
     void draw(SDL_Renderer* renderer) override;
-    // Esc → callback(-1) + close (base ModalDialog key path, no Enter action
-    // so button semantics stay unchanged — Enter is consumed as a no-op).
+    // Esc → callback(-1) + close (preserves DialogBox cancel semantics even
+    // when a Cancel-role button is marked for other consumers).
     void onCancel() override;
+    bool handleModalKey(const SDL_Event& e) override;
     // Pas przycisków jako StackLayout (wycentrowany poziomy strip na dole).
     void layoutChildren() override;
 
 private:
     void createTitleBar(std::string_view title);
+    void syncTitleLabelStyle();
+    [[nodiscard]] LayoutSize computePreferredSize() const;
+    [[nodiscard]] int messageTop() const;
 
     Label* m_messageLabel = nullptr;
     Label* m_titleLabel = nullptr;
@@ -149,8 +169,21 @@ private:
     DialogCallback m_callback;
     std::string m_message;
     int m_lastClickedButton = -1;
-    
+
     // Title bar
     bool m_hasTitleBar = false;
     int m_titleBarHeight = 30;
+
+    // Layout metrics (theme-colored chrome lives in Style/Theme, not here).
+    int m_paddingLeft = 10;
+    int m_paddingTop = 10;
+    int m_paddingRight = 10;
+    int m_paddingBottom = 15;
+    int m_contentGap = 12;
+    int m_buttonHeight = 35;
+    int m_buttonSpacing = 10;
+    int m_minButtonWidth = 80;
+
+    bool m_autoSized = false;
+    bool m_titleLabelHasLocalColor = false;
 };

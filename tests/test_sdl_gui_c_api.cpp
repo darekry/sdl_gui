@@ -1,6 +1,14 @@
 #include "../lib/catch_amalgamated.hpp"
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "test_helper.hpp"
 #include "../src/gui_manager.hpp"
@@ -17,6 +25,7 @@
 #include "../src/composite/dialog_box.hpp"
 #include "../src/composite/file_dialog.hpp"
 #include "../src/composite/color_dialog.hpp"
+#include "../src/composite/list_dialog.hpp"
 
 extern "C" {
 #include "../src/sdl_gui.h"
@@ -1816,9 +1825,15 @@ TEST_CASE("C API - Cursor", "[c_api][cursor]") {
             },
             &data);
 
+        static_assert(static_cast<int>(SDLGUI_CURSOR_TEXT) == 5,
+                      "legacy cursor state SDLGUI_CURSOR_TEXT must stay 5");
+        static_assert(static_cast<int>(SDLGUI_CURSOR_SHAPE_TEXT) == 2,
+                      "cursor shape text must stay 2");
+
         sdlgui_cursor_set_state(cur, SDLGUI_CURSOR_TEXT);
         REQUIRE(calls == 1);
         REQUIRE(lastState == SDLGUI_CURSOR_TEXT);
+        REQUIRE(sdlgui_cursor_get_state(cur) == SDLGUI_CURSOR_TEXT);
 
         sdlgui_cursor_set_state(cur, SDLGUI_CURSOR_TEXT); /* same state → no callback */
         REQUIRE(calls == 1);
@@ -2883,4 +2898,2569 @@ TEST_CASE("Label alignment participates in the render cache key", "[c_api][parit
     REQUIRE(right_middle != center_middle);
     REQUIRE(label.getHAlign() == TextHAlign::Right);
     REQUIRE(label.getVAlign() == TextVAlign::Middle);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   Implemented-feature C API: Label wrap, TextArea scrollbar, StringGrid/
+   ListView metadata + callbacks, Canvas2D, explicit relayout
+   ═══════════════════════════════════════════════════════════════════ */
+
+namespace {
+
+SDL_Event mouseUpEvent(Uint8 button, int x, int y) {
+    SDL_Event event;
+    SDL_zero(event);
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    event.button.button = button;
+    event.button.x = static_cast<float>(x);
+    event.button.y = static_cast<float>(y);
+    return event;
+}
+
+}  // namespace
+
+TEST_CASE("C API - Label wrap, auto-height and preferred size", "[c_api][label]") {
+    sdlgui_t gui = sdlgui_create("Label wrap", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    const char* longText =
+        "The quick brown fox jumps over the lazy dog again and again and again";
+    sdlgui_element_t label = sdlgui_label_create(gui, nullptr, 10, 10, longText, 16);
+    REQUIRE(label != nullptr);
+
+    REQUIRE(sdlgui_label_get_wrap_width(label) == 0);
+    REQUIRE(sdlgui_label_is_auto_height(label) == 1);
+
+    sdlgui_rect_t rect{};
+    sdlgui_element_get_rect(label, &rect);
+    const int unwrappedW = rect.w;
+    const int unwrappedH = rect.h;
+    REQUIRE(unwrappedW > 0);
+    REQUIRE(unwrappedH > 0);
+
+    int prefW = -1;
+    int prefH = -1;
+    REQUIRE(sdlgui_label_get_preferred_size(label, -1, &prefW, &prefH) == 1);
+    REQUIRE(prefW == unwrappedW);
+    REQUIRE(prefH == unwrappedH);
+    REQUIRE(sdlgui_label_get_preferred_size(label, -1, nullptr, nullptr) == 1);
+
+    sdlgui_label_set_wrap_width(label, 100);
+    REQUIRE(sdlgui_label_get_wrap_width(label) == 100);
+    sdlgui_element_get_rect(label, &rect);
+    REQUIRE(rect.w > 0);
+    REQUIRE(rect.w <= 100);
+    REQUIRE(rect.h > unwrappedH);
+
+    int wrapW = -1;
+    int wrapH = -1;
+    REQUIRE(sdlgui_label_get_preferred_size(label, -1, &wrapW, &wrapH) == 1);
+    REQUIRE(wrapW == rect.w);
+    REQUIRE(wrapH == rect.h);
+
+    int constrainedW = -1;
+    int constrainedH = -1;
+    REQUIRE(sdlgui_label_get_preferred_size(label, 70, &constrainedW, &constrainedH) == 1);
+    REQUIRE(constrainedW > 0);
+    REQUIRE(constrainedW <= 70);
+    REQUIRE(constrainedH >= rect.h);
+    /* measurement did not mutate the label */
+    REQUIRE(sdlgui_label_get_wrap_width(label) == 100);
+    sdlgui_rect_t afterMeasure{};
+    sdlgui_element_get_rect(label, &afterMeasure);
+    REQUIRE(afterMeasure.w == wrapW);
+    REQUIRE(afterMeasure.h == wrapH);
+
+    REQUIRE(sdlgui_label_get_preferred_size(label, 0, &prefW, &prefH) == 1);
+    REQUIRE(prefW == wrapW);
+    REQUIRE(prefH == wrapH);
+
+    sdlgui_label_set_auto_height(label, 0);
+    REQUIRE(sdlgui_label_is_auto_height(label) == 0);
+    sdlgui_element_set_size(label, 100, 37);
+    sdlgui_label_set_text(label,
+        "a different long text that also wraps over several lines here and there");
+    sdlgui_element_get_rect(label, &rect);
+    REQUIRE(rect.h == 37);
+
+    sdlgui_label_set_auto_height(label, 1);
+    REQUIRE(sdlgui_label_is_auto_height(label) == 1);
+    sdlgui_element_get_rect(label, &rect);
+    REQUIRE(rect.h > 37);
+
+    int badW = -1;
+    int badH = -1;
+    REQUIRE(sdlgui_label_get_preferred_size(nullptr, -1, &badW, &badH) == 0);
+    REQUIRE(badW == 0);
+    REQUIRE(badH == 0);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+
+    sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 20, 20);
+    REQUIRE(panel != nullptr);
+    sdlgui_label_set_wrap_width(panel, 50);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+    REQUIRE(sdlgui_label_get_preferred_size(panel, -1, &badW, &badH) == 0);
+    REQUIRE(badW == 0);
+    REQUIRE(badH == 0);
+    REQUIRE(sdlgui_label_get_wrap_width(panel) == 0);
+    REQUIRE(sdlgui_label_is_auto_height(panel) == 0);
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - TextArea theme font, scrollbar and font getters", "[c_api][text_area]") {
+    sdlgui_t gui = sdlgui_create("TextArea", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t ta = sdlgui_text_area_create_theme(gui, nullptr, 10, 10, 240, 100);
+    REQUIRE(ta != nullptr);
+    REQUIRE(std::string(sdlgui_element_get_type(ta)) == "TextArea");
+    REQUIRE(sdlgui_text_area_get_font_size(ta) > 0);
+
+    const char* fontPath = sdlgui_text_area_get_font_path(ta);
+    REQUIRE(fontPath != nullptr);
+    REQUIRE(std::strlen(fontPath) > 0);
+
+    char pathBuf[256];
+    const size_t pathLen = sdlgui_text_area_get_font_path_buf(ta, pathBuf, sizeof(pathBuf));
+    REQUIRE(pathLen == std::strlen(fontPath));
+    REQUIRE(std::string(pathBuf) == std::string(fontPath));
+
+    std::string text;
+    for (int i = 0; i < 40; ++i) {
+        text += "line ";
+        text += std::to_string(i);
+        text += "\n";
+    }
+    sdlgui_text_area_set_text(ta, text.c_str());
+
+    const int range = sdlgui_text_area_get_scroll_range(ta);
+    REQUIRE(range > 0);
+
+    sdlgui_text_area_set_scrollbar_visible(ta, 1);
+    REQUIRE(sdlgui_text_area_is_scrollbar_visible(ta) == 1);
+
+    sdlgui_rect_t track{};
+    sdlgui_text_area_get_scrollbar_track_rect(ta, &track);
+    REQUIRE(track.w > 0);
+    REQUIRE(track.h > 0);
+
+    sdlgui_rect_t thumb{};
+    sdlgui_text_area_get_scrollbar_thumb_rect(ta, &thumb);
+    REQUIRE(thumb.w == track.w);
+    REQUIRE(thumb.h > 0);
+
+    sdlgui_text_area_set_scroll_offset(ta, range + 500);
+    REQUIRE(sdlgui_text_area_get_scroll_offset(ta) == range);
+    sdlgui_text_area_set_scroll_offset(ta, -50);
+    REQUIRE(sdlgui_text_area_get_scroll_offset(ta) == 0);
+    sdlgui_text_area_set_scroll_offset(ta, range / 2);
+    REQUIRE(sdlgui_text_area_get_scroll_offset(ta) == range / 2);
+
+    sdlgui_text_area_set_scrollbar_visible(ta, 0);
+    REQUIRE(sdlgui_text_area_is_scrollbar_visible(ta) == 0);
+
+    REQUIRE(sdlgui_text_area_get_scroll_range(nullptr) == 0);
+    REQUIRE(sdlgui_text_area_get_scroll_offset(nullptr) == 0);
+    REQUIRE(sdlgui_text_area_get_font_size(nullptr) == 0);
+    REQUIRE(std::string(sdlgui_text_area_get_font_path(nullptr)).empty());
+    sdlgui_text_area_set_scroll_offset(nullptr, 10);
+    sdlgui_text_area_set_scrollbar_visible(nullptr, 1);
+    sdlgui_rect_t untouched{1, 2, 3, 4};
+    sdlgui_text_area_get_scrollbar_track_rect(nullptr, &untouched);
+    REQUIRE(untouched.x == 1);
+    char badBuf[8] = "x";
+    REQUIRE(sdlgui_text_area_get_font_path_buf(nullptr, badBuf, sizeof(badBuf)) == 0);
+    REQUIRE(badBuf[0] == '\0');
+
+    sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 20, 20);
+    REQUIRE(sdlgui_text_area_get_scroll_range(panel) == 0);
+    sdlgui_text_area_set_scroll_offset(panel, 5);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - StringGrid batch rows and metadata", "[c_api][string_grid]") {
+    sdlgui_t gui = sdlgui_create("Grid", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t grid = sdlgui_string_grid_create(gui, nullptr, 10, 10, 420, 260, 0, 0);
+    REQUIRE(grid != nullptr);
+
+    char cell00[8] = "a";
+    char id0[16] = "r0";
+    const char* cells0[] = {cell00, "b", "c"};
+    const char* cells1[] = {"d", "e"};
+
+    sdlgui_row_meta_t m0{};
+    m0.id = id0;
+    m0.enabled = 1;
+    m0.selected = 1;
+    m0.has_background = 1;
+    m0.background = SDL_Color{10, 20, 30, 255};
+    m0.has_text_color = 1;
+    m0.text_color = SDL_Color{1, 2, 3, 255};
+    m0.icon = "icon0";
+
+    sdlgui_row_meta_t m1{};
+    m1.id = "r1";
+    m1.enabled = 1;
+
+    sdlgui_row_meta_t m2{};
+    m2.id = "r2";
+    m2.enabled = 0;
+
+    sdlgui_grid_row_t rows[3] = {
+        {cells0, 3, m0},
+        {cells1, 2, m1},
+        {nullptr, 0, m2},
+    };
+    sdlgui_string_grid_set_rows(grid, rows, 3);
+
+    /* source buffers mutated after copy */
+    std::strcpy(cell00, "zzz");
+    std::strcpy(id0, "zzz");
+
+    REQUIRE(sdlgui_string_grid_get_row_count(grid) == 3);
+    REQUIRE(sdlgui_string_grid_get_col_count(grid) == 3);
+    REQUIRE(std::string(sdlgui_string_grid_get_cell(grid, 0, 0)) == "a");
+    REQUIRE(std::string(sdlgui_string_grid_get_cell(grid, 0, 2)) == "c");
+    REQUIRE(std::string(sdlgui_string_grid_get_cell(grid, 1, 2)) == "");
+    REQUIRE(std::string(sdlgui_string_grid_get_cell(grid, 2, 0)) == "");
+
+    char idBuf[32] = "x";
+    REQUIRE(sdlgui_string_grid_get_row_id_buf(grid, 0, idBuf, sizeof(idBuf)) == 2);
+    REQUIRE(std::string(idBuf) == "r0");
+    REQUIRE(std::string(sdlgui_string_grid_get_row_id(grid, 1)) == "r1");
+
+    sdlgui_row_meta_t got{};
+    REQUIRE(sdlgui_string_grid_get_row_meta(grid, 0, &got) == 1);
+    REQUIRE(got.id != nullptr);
+    REQUIRE(std::string(got.id) == "r0");
+    REQUIRE(got.enabled == 1);
+    REQUIRE(got.selected == 1);
+    REQUIRE(got.has_background == 1);
+    REQUIRE(got.background.r == 10);
+    REQUIRE(got.background.g == 20);
+    REQUIRE(got.background.b == 30);
+    REQUIRE(got.has_text_color == 1);
+    REQUIRE(got.text_color.r == 1);
+    REQUIRE(got.icon != nullptr);
+    REQUIRE(std::string(got.icon) == "icon0");
+
+    REQUIRE(sdlgui_string_grid_get_row_meta(grid, 2, &got) == 1);
+    REQUIRE(got.id != nullptr);
+    REQUIRE(std::string(got.id) == "r2");
+    REQUIRE(got.enabled == 0);
+    REQUIRE(got.has_background == 0);
+    REQUIRE(got.icon == nullptr);
+
+    /* row setters/getters */
+    sdlgui_string_grid_set_row_id(grid, 1, "new-id");
+    REQUIRE(std::string(sdlgui_string_grid_get_row_id(grid, 1)) == "new-id");
+    REQUIRE(sdlgui_string_grid_is_row_enabled(grid, 1) == 1);
+    sdlgui_string_grid_set_row_enabled(grid, 1, 0);
+    REQUIRE(sdlgui_string_grid_is_row_enabled(grid, 1) == 0);
+    sdlgui_string_grid_set_row_enabled(grid, 1, 1);
+    sdlgui_string_grid_set_row_selected(grid, 1, 1);
+    REQUIRE(sdlgui_string_grid_is_row_selected(grid, 1) == 1);
+    sdlgui_string_grid_set_row_selected(grid, 1, 0);
+    REQUIRE(sdlgui_string_grid_is_row_selected(grid, 1) == 0);
+    sdlgui_string_grid_set_current_row(grid, 1);
+    REQUIRE(sdlgui_string_grid_is_row_current(grid, 1) == 1);
+    REQUIRE(sdlgui_string_grid_is_row_current(grid, 0) == 0);
+
+    const SDL_Color red{255, 0, 0, 255};
+    sdlgui_string_grid_set_row_background_color(grid, 1, 1, red);
+    sdlgui_string_grid_set_row_text_color(grid, 1, 1, red);
+    sdlgui_string_grid_set_row_icon(grid, 1, "i1");
+    REQUIRE(sdlgui_string_grid_get_row_meta(grid, 1, &got) == 1);
+    REQUIRE(got.has_background == 1);
+    REQUIRE(got.background.r == 255);
+    REQUIRE(got.has_text_color == 1);
+    REQUIRE(got.text_color.r == 255);
+    REQUIRE(got.icon != nullptr);
+    REQUIRE(std::string(got.icon) == "i1");
+    sdlgui_string_grid_set_row_background_color(grid, 1, 0, red);
+    sdlgui_string_grid_set_row_text_color(grid, 1, 0, red);
+    sdlgui_string_grid_set_row_icon(grid, 1, nullptr);
+    REQUIRE(sdlgui_string_grid_get_row_meta(grid, 1, &got) == 1);
+    REQUIRE(got.has_background == 0);
+    REQUIRE(got.has_text_color == 0);
+    REQUIRE(got.icon == nullptr);
+
+    /* set_row_meta replaces fields and explicit empty id clears */
+    sdlgui_row_meta_t m1b{};
+    m1b.id = "m1b";
+    m1b.enabled = 1;
+    m1b.current = 1;
+    sdlgui_string_grid_set_row_meta(grid, 1, &m1b);
+    REQUIRE(sdlgui_string_grid_get_row_meta(grid, 1, &got) == 1);
+    REQUIRE(got.id != nullptr);
+    REQUIRE(std::string(got.id) == "m1b");
+    REQUIRE(got.current == 1);
+    REQUIRE(got.enabled == 1);
+
+    sdlgui_row_meta_t clearMeta{};
+    clearMeta.enabled = 1;
+    sdlgui_string_grid_set_row_meta(grid, 1, &clearMeta);
+    REQUIRE(std::string(sdlgui_string_grid_get_row_id(grid, 1)).empty());
+
+    /* set_row / insert_row / remove_row */
+    const char* newCells[] = {"x", "y"};
+    sdlgui_row_meta_t mr{};
+    mr.id = "rx";
+    mr.enabled = 1;
+    sdlgui_string_grid_set_row(grid, 0, newCells, 2, &mr);
+    REQUIRE(std::string(sdlgui_string_grid_get_cell(grid, 0, 0)) == "x");
+    REQUIRE(std::string(sdlgui_string_grid_get_cell(grid, 0, 2)) == "");
+    REQUIRE(std::string(sdlgui_string_grid_get_row_id(grid, 0)) == "rx");
+
+    const char* insCells[] = {"i0"};
+    sdlgui_row_meta_t mi{};
+    mi.id = "ins";
+    mi.enabled = 1;
+    sdlgui_string_grid_insert_row(grid, 1, insCells, 1, &mi);
+    REQUIRE(sdlgui_string_grid_get_row_count(grid) == 4);
+    REQUIRE(std::string(sdlgui_string_grid_get_cell(grid, 1, 0)) == "i0");
+    REQUIRE(std::string(sdlgui_string_grid_get_row_id(grid, 1)) == "ins");
+    sdlgui_string_grid_remove_row(grid, 1);
+    REQUIRE(sdlgui_string_grid_get_row_count(grid) == 3);
+    REQUIRE(std::string(sdlgui_string_grid_get_cell(grid, 1, 0)) == "d");
+    REQUIRE(std::string(sdlgui_string_grid_get_row_id(grid, 2)) == "r2");
+
+    /* cell metadata */
+    sdlgui_cell_meta_t cm{};
+    cm.has_background = 1;
+    cm.background = SDL_Color{7, 8, 9, 255};
+    cm.has_text_color = 1;
+    cm.text_color = SDL_Color{11, 12, 13, 255};
+    cm.icon = "ci";
+    sdlgui_string_grid_set_cell_meta(grid, 0, 0, &cm);
+    sdlgui_cell_meta_t cmGot{};
+    REQUIRE(sdlgui_string_grid_get_cell_meta(grid, 0, 0, &cmGot) == 1);
+    REQUIRE(cmGot.has_background == 1);
+    REQUIRE(cmGot.background.g == 8);
+    REQUIRE(cmGot.has_text_color == 1);
+    REQUIRE(cmGot.text_color.b == 13);
+    REQUIRE(cmGot.icon != nullptr);
+    REQUIRE(std::string(cmGot.icon) == "ci");
+
+    sdlgui_string_grid_set_cell_icon(grid, 0, 0, "ci2");
+    REQUIRE(sdlgui_string_grid_get_cell_meta(grid, 0, 0, &cmGot) == 1);
+    REQUIRE(std::string(cmGot.icon) == "ci2");
+    sdlgui_string_grid_set_cell_icon(grid, 0, 0, nullptr);
+    REQUIRE(sdlgui_string_grid_get_cell_meta(grid, 0, 0, &cmGot) == 1);
+    REQUIRE(cmGot.icon == nullptr);
+
+    sdlgui_string_grid_set_cell_background_color(grid, 0, 0, 1, red);
+    sdlgui_string_grid_set_cell_text_color(grid, 0, 0, 1, red);
+    REQUIRE(sdlgui_string_grid_get_cell_meta(grid, 0, 0, &cmGot) == 1);
+    REQUIRE(cmGot.has_background == 1);
+    REQUIRE(cmGot.background.r == 255);
+    REQUIRE(cmGot.has_text_color == 1);
+    REQUIRE(cmGot.text_color.r == 255);
+    sdlgui_string_grid_set_cell_background_color(grid, 0, 0, 0, red);
+    sdlgui_string_grid_set_cell_text_color(grid, 0, 0, 0, red);
+    REQUIRE(sdlgui_string_grid_get_cell_meta(grid, 0, 0, &cmGot) == 1);
+    REQUIRE(cmGot.has_background == 0);
+    REQUIRE(cmGot.has_text_color == 0);
+
+    /* out-of-range and null handling */
+    sdlgui_row_meta_t badRow{};
+    badRow.id = "keep";
+    REQUIRE(sdlgui_string_grid_get_row_meta(grid, 999, &badRow) == 0);
+    REQUIRE(badRow.id == nullptr);
+    REQUIRE(badRow.enabled == 0);
+    REQUIRE(std::string(sdlgui_last_error()).find("range") != std::string::npos);
+
+    sdlgui_cell_meta_t badCell{};
+    badCell.has_background = 1;
+    REQUIRE(sdlgui_string_grid_get_cell_meta(grid, 0, 999, &badCell) == 0);
+    REQUIRE(badCell.has_background == 0);
+    REQUIRE(badCell.icon == nullptr);
+
+    REQUIRE(sdlgui_string_grid_get_row_meta(nullptr, 0, &got) == 0);
+    REQUIRE(sdlgui_string_grid_get_cell_meta(nullptr, 0, 0, &cmGot) == 0);
+    sdlgui_string_grid_set_row_enabled(nullptr, 0, 0);
+    sdlgui_string_grid_set_cell_icon(nullptr, 0, 0, "x");
+
+    sdlgui_string_grid_set_rows(grid, nullptr, 1);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_string_grid_set_row(grid, 0, nullptr, 1, nullptr);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    REQUIRE(sdlgui_string_grid_get_row_count(grid) == 3);
+
+    /* set_rows with a wider row grows columns */
+    const char* wideCells[] = {"1", "2", "3", "4"};
+    sdlgui_grid_row_t wide{};
+    wide.cells = wideCells;
+    wide.cell_count = 4;
+    wide.meta.id = "w";
+    wide.meta.enabled = 1;
+    sdlgui_string_grid_set_rows(grid, &wide, 1);
+    REQUIRE(sdlgui_string_grid_get_row_count(grid) == 1);
+    REQUIRE(sdlgui_string_grid_get_col_count(grid) == 4);
+    REQUIRE(std::string(sdlgui_string_grid_get_cell(grid, 0, 3)) == "4");
+
+    sdlgui_string_grid_set_rows(grid, nullptr, 0);
+    REQUIRE(sdlgui_string_grid_get_row_count(grid) == 0);
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - StringGrid callbacks with ids and draw hook", "[c_api][string_grid]") {
+    sdlgui_t gui = sdlgui_create("Grid callbacks", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t grid = sdlgui_string_grid_create(gui, nullptr, 10, 10, 320, 220, 2, 2);
+    REQUIRE(grid != nullptr);
+
+    const char* r0cells[] = {"a", "b"};
+    const char* r1cells[] = {"c", "d"};
+    sdlgui_row_meta_t rm0{};
+    rm0.id = "alpha";
+    rm0.enabled = 1;
+    sdlgui_row_meta_t rm1{};
+    rm1.id = "beta";
+    rm1.enabled = 1;
+    sdlgui_grid_row_t rows[2] = {
+        {r0cells, 2, rm0},
+        {r1cells, 2, rm1},
+    };
+    sdlgui_string_grid_set_rows(grid, rows, 2);
+
+    struct State {
+        int plainClicks = 0;
+        int clicks = 0;
+        int doubles = 0;
+        int selPlain = 0;
+        int selWithId = 0;
+        int activates = 0;
+        int activatesWithId = 0;
+        int editCalls = 0;
+        int editIdCalls = 0;
+        int hookCalls = 0;
+        size_t clickRow = SIZE_MAX;
+        size_t clickCol = SIZE_MAX;
+        size_t dblRow = SIZE_MAX;
+        size_t dblCol = SIZE_MAX;
+        size_t selStartRow = SIZE_MAX;
+        size_t selStartCol = SIZE_MAX;
+        size_t selEndRow = SIZE_MAX;
+        size_t selEndCol = SIZE_MAX;
+        size_t actRow = SIZE_MAX;
+        size_t actCol = SIZE_MAX;
+        size_t hookRow = SIZE_MAX;
+        size_t hookCol = SIZE_MAX;
+        int hookW = 0;
+        int hookH = 0;
+        int hookHasRenderer = 0;
+        std::string clickId;
+        std::string dblId;
+        std::string selId;
+        std::string actId;
+    } st;
+
+    sdlgui_string_grid_set_on_cell_click(grid,
+        [](sdlgui_element_t, size_t, size_t, void* ud) {
+            ++static_cast<State*>(ud)->plainClicks;
+        }, &st);
+    sdlgui_string_grid_set_on_cell_click_with_id(grid,
+        [](sdlgui_element_t, size_t row, size_t col, const char* id, void* ud) {
+            State* s = static_cast<State*>(ud);
+            ++s->clicks;
+            s->clickRow = row;
+            s->clickCol = col;
+            s->clickId = id ? id : "";
+        }, &st);
+    sdlgui_string_grid_set_on_cell_double_click_with_id(grid,
+        [](sdlgui_element_t, size_t row, size_t col, const char* id, void* ud) {
+            State* s = static_cast<State*>(ud);
+            ++s->doubles;
+            s->dblRow = row;
+            s->dblCol = col;
+            s->dblId = id ? id : "";
+        }, &st);
+    sdlgui_string_grid_set_on_selection_change(grid,
+        [](sdlgui_element_t, size_t sr, size_t sc, size_t er, size_t ec, void* ud) {
+            State* s = static_cast<State*>(ud);
+            ++s->selPlain;
+            s->selStartRow = sr;
+            s->selStartCol = sc;
+            s->selEndRow = er;
+            s->selEndCol = ec;
+        }, &st);
+    sdlgui_string_grid_set_on_selection_change_with_id(grid,
+        [](sdlgui_element_t, size_t sr, size_t sc, size_t er, size_t ec,
+           const char* id, void* ud) {
+            State* s = static_cast<State*>(ud);
+            ++s->selWithId;
+            s->selStartRow = sr;
+            s->selStartCol = sc;
+            s->selEndRow = er;
+            s->selEndCol = ec;
+            s->selId = id ? id : "";
+        }, &st);
+    sdlgui_string_grid_set_on_cell_activate(grid,
+        [](sdlgui_element_t, size_t row, size_t col, void* ud) {
+            State* s = static_cast<State*>(ud);
+            ++s->activates;
+            s->actRow = row;
+            s->actCol = col;
+        }, &st);
+    sdlgui_string_grid_set_on_cell_activate_with_id(grid,
+        [](sdlgui_element_t, size_t row, size_t col, const char* id, void* ud) {
+            State* s = static_cast<State*>(ud);
+            ++s->activatesWithId;
+            s->actRow = row;
+            s->actCol = col;
+            s->actId = id ? id : "";
+        }, &st);
+    sdlgui_string_grid_set_on_cell_edit(grid,
+        [](sdlgui_element_t, size_t, size_t, const char*, void* ud) {
+            ++static_cast<State*>(ud)->editCalls;
+        }, &st);
+    sdlgui_string_grid_set_on_cell_edit_with_id(grid,
+        [](sdlgui_element_t, size_t, size_t, const char*, const char*, void* ud) {
+            ++static_cast<State*>(ud)->editIdCalls;
+        }, &st);
+    sdlgui_string_grid_set_cell_draw_hook(grid,
+        [](sdlgui_element_t, SDL_Renderer* renderer, size_t row, size_t col,
+           const sdlgui_rect_t* rect, void* ud) {
+            State* s = static_cast<State*>(ud);
+            ++s->hookCalls;
+            s->hookRow = row;
+            s->hookCol = col;
+            s->hookW = rect ? rect->w : 0;
+            s->hookH = rect ? rect->h : 0;
+            s->hookHasRenderer = renderer ? 1 : 0;
+        }, &st);
+    REQUIRE(sdlgui_string_grid_has_cell_draw_hook(grid) == 1);
+
+    /* selection callbacks */
+    sdlgui_string_grid_set_selected_cell(grid, 1, 0);
+    REQUIRE(st.selPlain >= 1);
+    REQUIRE(st.selWithId >= 1);
+    REQUIRE(st.selStartRow == 1);
+    REQUIRE(st.selStartCol == 0);
+    REQUIRE(st.selEndRow == 1);
+    REQUIRE(st.selEndCol == 0);
+    REQUIRE(st.selId == "beta");
+
+    /* draw hook runs on render */
+    sdlgui_render(gui);
+    REQUIRE(st.hookCalls > 0);
+    REQUIRE(st.hookHasRenderer == 1);
+    REQUIRE(st.hookW > 0);
+    REQUIRE(st.hookH > 0);
+    REQUIRE(st.hookRow < 2);
+    REQUIRE(st.hookCol < 2);
+
+    sdlgui_string_grid_clear_cell_draw_hook(grid);
+    REQUIRE(sdlgui_string_grid_has_cell_draw_hook(grid) == 0);
+    const int hookCallsAfterClear = st.hookCalls;
+    sdlgui_render(gui);
+    REQUIRE(st.hookCalls == hookCallsAfterClear);
+
+    /* activation via Enter on the focused grid */
+    sdlgui_element_set_can_get_keyboard_focus(grid, 1);
+    REQUIRE(sdlgui_element_request_focus(grid) == 1);
+    SDL_Event enter = keyDown(SDLK_RETURN);
+    sdlgui_process_event(gui, &enter);
+    REQUIRE(st.activates == 1);
+    REQUIRE(st.activatesWithId == 1);
+    REQUIRE(st.actRow == 1);
+    REQUIRE(st.actCol == 0);
+    REQUIRE(st.actId == "beta");
+
+    /* click row 1, col 0: cell area starts at (50, 28), row height 24 */
+    const int clickX = 65;
+    const int clickY = 10 + 28 + 24 + 12;
+    SDL_Event down = mouseDown(SDL_BUTTON_LEFT, clickX, clickY);
+    sdlgui_process_event(gui, &down);
+    SDL_Event up = mouseUpEvent(SDL_BUTTON_LEFT, clickX, clickY);
+    sdlgui_process_event(gui, &up);
+    REQUIRE(st.plainClicks >= 1);
+    REQUIRE(st.clicks == 1);
+    REQUIRE(st.clickRow == 1);
+    REQUIRE(st.clickCol == 0);
+    REQUIRE(st.clickId == "beta");
+
+    /* second click on the same cell within the double-click window */
+    SDL_Event down2 = mouseDown(SDL_BUTTON_LEFT, clickX, clickY);
+    sdlgui_process_event(gui, &down2);
+    REQUIRE(st.doubles == 1);
+    REQUIRE(st.dblRow == 1);
+    REQUIRE(st.dblCol == 0);
+    REQUIRE(st.dblId == "beta");
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - ListView items, metadata and callbacks", "[c_api][list_view]") {
+    sdlgui_t gui = sdlgui_create("ListView", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t lv = sdlgui_list_view_create(gui, nullptr, 10, 10, 220, 300);
+    REQUIRE(lv != nullptr);
+
+    char text0[16] = "Zero";
+    char id0[16] = "id0";
+    sdlgui_row_meta_t m0{};
+    m0.id = id0;
+    m0.enabled = 1;
+    m0.has_background = 1;
+    m0.background = SDL_Color{1, 2, 3, 255};
+    m0.icon = "ic0";
+    sdlgui_row_meta_t m1{};
+    m1.id = "id1";
+    m1.enabled = 1;
+    sdlgui_list_view_item_t items[2] = {
+        {text0, m0},
+        {"One", m1},
+    };
+    sdlgui_list_view_set_items(lv, items, 2);
+
+    /* source buffers mutated after copy */
+    std::strcpy(text0, "CHANGED");
+    std::strcpy(id0, "CHANGED");
+
+    REQUIRE(sdlgui_list_view_get_item_count(lv) == 2);
+    char buf[32] = "x";
+    sdlgui_list_view_get_item_text_buf(lv, 0, buf, sizeof(buf));
+    REQUIRE(std::string(buf) == "Zero");
+    REQUIRE(std::string(sdlgui_list_view_get_item_text(lv, 1)) == "One");
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(lv, 0)) == "id0");
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(lv, 1)) == "id1");
+    REQUIRE(sdlgui_list_view_is_item_enabled(lv, 0) == 1);
+    REQUIRE(sdlgui_list_view_get_selected_row(lv) == -1);
+
+    /* add_item_ex / insert_item_ex / update_item */
+    sdlgui_list_view_item_t extra{};
+    extra.text = "Extra";
+    extra.meta.id = "id-extra";
+    extra.meta.enabled = 1;
+    extra.meta.icon = "ic-extra";
+    sdlgui_list_view_add_item_ex(lv, &extra);
+    REQUIRE(sdlgui_list_view_get_item_count(lv) == 3);
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(lv, 2)) == "id-extra");
+
+    sdlgui_list_view_item_t inserted{};
+    inserted.text = "Inserted";
+    inserted.meta.id = "ins";
+    inserted.meta.enabled = 1;
+    sdlgui_list_view_insert_item_ex(lv, 1, &inserted);
+    REQUIRE(sdlgui_list_view_get_item_count(lv) == 4);
+    sdlgui_list_view_get_item_text_buf(lv, 1, buf, sizeof(buf));
+    REQUIRE(std::string(buf) == "Inserted");
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(lv, 1)) == "ins");
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(lv, 2)) == "id1");
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(lv, 3)) == "id-extra");
+
+    sdlgui_list_view_item_t updated{};
+    updated.text = "Updated";
+    updated.meta.id = "upd";
+    updated.meta.enabled = 0;
+    updated.meta.has_background = 1;
+    updated.meta.background = SDL_Color{9, 9, 9, 255};
+    updated.meta.icon = "upd-icon";
+    sdlgui_list_view_update_item(lv, 1, &updated);
+    sdlgui_list_view_get_item_text_buf(lv, 1, buf, sizeof(buf));
+    REQUIRE(std::string(buf) == "Updated");
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(lv, 1)) == "upd");
+    REQUIRE(sdlgui_list_view_is_item_enabled(lv, 1) == 0);
+    sdlgui_row_meta_t got{};
+    REQUIRE(sdlgui_string_grid_get_row_meta(lv, 1, &got) == 1);
+    REQUIRE(got.has_background == 1);
+    REQUIRE(got.background.r == 9);
+    REQUIRE(got.icon != nullptr);
+    REQUIRE(std::string(got.icon) == "upd-icon");
+
+    /* convenience accessors */
+    sdlgui_list_view_set_item_enabled(lv, 0, 0);
+    REQUIRE(sdlgui_list_view_is_item_enabled(lv, 0) == 0);
+    sdlgui_list_view_set_item_enabled(lv, 0, 1);
+    REQUIRE(sdlgui_list_view_is_item_enabled(lv, 0) == 1);
+
+    sdlgui_list_view_set_item_id(lv, 0, "newid");
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(lv, 0)) == "newid");
+    char idBuf[16] = "x";
+    REQUIRE(sdlgui_list_view_get_item_id_buf(lv, 0, idBuf, sizeof(idBuf)) == 5);
+    REQUIRE(std::string(idBuf) == "newid");
+
+    sdlgui_list_view_set_current_item(lv, 0);
+    REQUIRE(sdlgui_list_view_is_item_current(lv, 0) == 1);
+    REQUIRE(sdlgui_list_view_is_item_current(lv, 1) == 0);
+
+    const SDL_Color red{255, 0, 0, 255};
+    sdlgui_list_view_set_item_background_color(lv, 0, 1, red);
+    sdlgui_list_view_set_item_text_color(lv, 0, 1, red);
+    sdlgui_list_view_set_item_icon(lv, 0, "item-icon");
+    REQUIRE(sdlgui_string_grid_get_row_meta(lv, 0, &got) == 1);
+    REQUIRE(got.has_background == 1);
+    REQUIRE(got.background.r == 255);
+    REQUIRE(got.has_text_color == 1);
+    REQUIRE(got.text_color.r == 255);
+    REQUIRE(got.icon != nullptr);
+    REQUIRE(std::string(got.icon) == "item-icon");
+    sdlgui_list_view_set_item_background_color(lv, 0, 0, red);
+    sdlgui_list_view_set_item_text_color(lv, 0, 0, red);
+    sdlgui_list_view_set_item_icon(lv, 0, nullptr);
+    REQUIRE(sdlgui_string_grid_get_row_meta(lv, 0, &got) == 1);
+    REQUIRE(got.has_background == 0);
+    REQUIRE(got.has_text_color == 0);
+    REQUIRE(got.icon == nullptr);
+
+    sdlgui_list_view_set_item_meta(lv, 0, &m1);
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(lv, 0)) == "id1");
+
+    sdlgui_list_view_set_selected_row(lv, 0);
+    REQUIRE(sdlgui_list_view_get_selected_row(lv) == 0);
+    sdlgui_list_view_clear_selection(lv);
+    REQUIRE(sdlgui_list_view_get_selected_row(lv) == -1);
+
+    /* callbacks: fresh two-row list */
+    sdlgui_list_view_item_t clickItems[2];
+    sdlgui_row_meta_t c0{};
+    c0.id = "r0";
+    c0.enabled = 1;
+    sdlgui_row_meta_t c1{};
+    c1.id = "r1";
+    c1.enabled = 1;
+    clickItems[0] = {"Row 0", c0};
+    clickItems[1] = {"Row 1", c1};
+    sdlgui_list_view_set_items(lv, clickItems, 2);
+
+    struct ListState {
+        int clicks = 0;
+        int doubles = 0;
+        int activates = 0;
+        int actsWithId = 0;
+        int selPlain = 0;
+        int selWithId = 0;
+        size_t clickRow = SIZE_MAX;
+        size_t dblRow = SIZE_MAX;
+        size_t actRow = SIZE_MAX;
+        size_t selRow = SIZE_MAX;
+        std::string clickId;
+        std::string dblId;
+        std::string actId;
+        std::string selId;
+    } ls;
+
+    sdlgui_list_view_set_on_row_click(lv,
+        [](sdlgui_element_t, size_t row, void* ud) {
+            static_cast<ListState*>(ud)->clickRow = row;
+        }, &ls);
+    sdlgui_list_view_set_on_row_click_with_id(lv,
+        [](sdlgui_element_t, size_t row, const char* id, void* ud) {
+            ListState* s = static_cast<ListState*>(ud);
+            ++s->clicks;
+            s->clickRow = row;
+            s->clickId = id ? id : "";
+        }, &ls);
+    sdlgui_list_view_set_on_row_double_click_with_id(lv,
+        [](sdlgui_element_t, size_t row, const char* id, void* ud) {
+            ListState* s = static_cast<ListState*>(ud);
+            ++s->doubles;
+            s->dblRow = row;
+            s->dblId = id ? id : "";
+        }, &ls);
+    sdlgui_list_view_set_on_row_activate(lv,
+        [](sdlgui_element_t, size_t row, void* ud) {
+            static_cast<ListState*>(ud)->actRow = row;
+        }, &ls);
+    sdlgui_list_view_set_on_row_activate_with_id(lv,
+        [](sdlgui_element_t, size_t row, const char* id, void* ud) {
+            ListState* s = static_cast<ListState*>(ud);
+            ++s->actsWithId;
+            s->actRow = row;
+            s->actId = id ? id : "";
+        }, &ls);
+    sdlgui_list_view_set_on_row_selection_change(lv,
+        [](sdlgui_element_t, size_t row, void* ud) {
+            ListState* s = static_cast<ListState*>(ud);
+            ++s->selPlain;
+            s->selRow = row;
+        }, &ls);
+    sdlgui_list_view_set_on_row_selection_change_with_id(lv,
+        [](sdlgui_element_t, size_t row, const char* id, void* ud) {
+            ListState* s = static_cast<ListState*>(ud);
+            ++s->selWithId;
+            s->selRow = row;
+            s->selId = id ? id : "";
+        }, &ls);
+
+    const int clickX = 10 + 5;
+    const int clickY = 10 + 12;
+    SDL_Event down = mouseDown(SDL_BUTTON_LEFT, clickX, clickY);
+    sdlgui_process_event(gui, &down);
+    SDL_Event up = mouseUpEvent(SDL_BUTTON_LEFT, clickX, clickY);
+    sdlgui_process_event(gui, &up);
+    REQUIRE(ls.clicks == 1);
+    REQUIRE(ls.clickRow == 0);
+    REQUIRE(ls.clickId == "r0");
+    REQUIRE(ls.selPlain >= 1);
+    REQUIRE(ls.selWithId >= 1);
+    REQUIRE(ls.selRow == 0);
+    REQUIRE(ls.selId == "r0");
+    REQUIRE(sdlgui_list_view_get_selected_row(lv) == 0);
+
+    sdlgui_element_set_can_get_keyboard_focus(lv, 1);
+    REQUIRE(sdlgui_element_request_focus(lv) == 1);
+    SDL_Event enter = keyDown(SDLK_RETURN);
+    sdlgui_process_event(gui, &enter);
+    REQUIRE(ls.actsWithId == 1);
+    REQUIRE(ls.actRow == 0);
+    REQUIRE(ls.actId == "r0");
+
+    SDL_Event dblDown = mouseDown(SDL_BUTTON_LEFT, clickX, clickY);
+    sdlgui_process_event(gui, &dblDown);
+    REQUIRE(ls.doubles == 1);
+    REQUIRE(ls.dblRow == 0);
+    REQUIRE(ls.dblId == "r0");
+
+    /* bad handles */
+    REQUIRE(sdlgui_list_view_get_selected_row(nullptr) == -1);
+    REQUIRE(sdlgui_list_view_is_item_enabled(nullptr, 0) == 0);
+    REQUIRE(sdlgui_list_view_is_item_current(nullptr, 0) == 0);
+    REQUIRE(std::string(sdlgui_list_view_get_item_id(nullptr, 0)).empty());
+    sdlgui_list_view_set_items(nullptr, nullptr, 0);
+    sdlgui_list_view_set_item_id(nullptr, 0, "x");
+    sdlgui_list_view_clear_selection(nullptr);
+    sdlgui_list_view_set_on_row_click_with_id(nullptr, nullptr, nullptr);
+
+    sdlgui_element_t grid = sdlgui_string_grid_create(gui, nullptr, 0, 0, 100, 100, 1, 1);
+    REQUIRE(grid != nullptr);
+    REQUIRE(sdlgui_list_view_get_selected_row(grid) == -1);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+    sdlgui_list_view_set_item_enabled(grid, 0, 0);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Canvas2D commands, pixels path and on_paint", "[c_api][canvas2d]") {
+    sdlgui_t gui = sdlgui_create("Canvas2D", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t canvas = sdlgui_canvas2d_create(gui, nullptr, 10, 10, 200, 150);
+    REQUIRE(canvas != nullptr);
+    REQUIRE(std::string(sdlgui_element_get_type(canvas)) == "Canvas2D");
+    REQUIRE(sdlgui_canvas2d_get_command_count(canvas) == 0);
+    REQUIRE(sdlgui_canvas2d_has_commands(canvas) == 0);
+    REQUIRE(sdlgui_canvas2d_commands_dirty(canvas) == 1);
+
+    const SDL_Color color{10, 20, 30, 255};
+    const SDL_FPoint pts[3] = {{0.0f, 0.0f}, {10.0f, 0.0f}, {10.0f, 10.0f}};
+
+    sdlgui_canvas2d_fill_rect(canvas, 0, 0, 10, 10, color, 1.0f);
+    sdlgui_canvas2d_stroke_rect(canvas, 0, 0, 12, 12, color, 2.0f, 0.5f);
+    sdlgui_canvas2d_line(canvas, 0, 0, 10, 10, color, 1.0f, 1.0f);
+    sdlgui_canvas2d_polyline(canvas, pts, 3, color, 1.0f, 1, 1.0f);
+    sdlgui_canvas2d_text(canvas, 2, 2, "hi", color, -1, nullptr, 1.0f);
+    sdlgui_canvas2d_image(canvas, 0, 0, 4, 4, "stub.png", 1.0f);
+    sdlgui_canvas2d_push_clip(canvas, 0, 0, 20, 20);
+    sdlgui_canvas2d_pop_clip(canvas);
+    sdlgui_canvas2d_push_transform(canvas, 1.0f, 2.0f, 1.0f, 1.0f);
+    sdlgui_canvas2d_pop_transform(canvas);
+
+    REQUIRE(sdlgui_canvas2d_get_command_count(canvas) == 10);
+    REQUIRE(sdlgui_canvas2d_has_commands(canvas) == 1);
+    REQUIRE(sdlgui_canvas2d_commands_dirty(canvas) == 1);
+
+    sdlgui_canvas2d_polyline(canvas, nullptr, 4, color, 1.0f, 0, 1.0f);
+    sdlgui_canvas2d_polyline(canvas, pts, 0, color, 1.0f, 0, 1.0f);
+    REQUIRE(sdlgui_canvas2d_get_command_count(canvas) == 10);
+
+    sdlgui_render(gui);
+    REQUIRE(sdlgui_canvas2d_commands_dirty(canvas) == 0);
+
+    sdlgui_canvas2d_mark_dirty(canvas);
+    REQUIRE(sdlgui_canvas2d_commands_dirty(canvas) == 1);
+
+    sdlgui_canvas2d_clear(canvas);
+    REQUIRE(sdlgui_canvas2d_get_command_count(canvas) == 0);
+    REQUIRE(sdlgui_canvas2d_has_commands(canvas) == 0);
+    REQUIRE(sdlgui_canvas2d_commands_dirty(canvas) == 1);
+
+    struct PaintState {
+        int paints = 0;
+        int rebuilds = 0;
+        sdlgui_element_t seen = nullptr;
+    } ps;
+
+    sdlgui_canvas2d_set_on_paint(canvas,
+        [](sdlgui_element_t e, void* ud) {
+            PaintState* s = static_cast<PaintState*>(ud);
+            ++s->paints;
+            s->seen = e;
+            sdlgui_canvas2d_fill_rect(e, 0, 0, 5, 5, SDL_Color{0, 255, 0, 255}, 1.0f);
+        }, &ps);
+    sdlgui_render(gui);
+    REQUIRE(ps.paints == 1);
+    REQUIRE(ps.seen == canvas);
+    REQUIRE(sdlgui_canvas2d_get_command_count(canvas) == 1);
+    REQUIRE(sdlgui_canvas2d_commands_dirty(canvas) == 0);
+
+    sdlgui_render(gui);
+    REQUIRE(ps.paints == 1);
+
+    sdlgui_canvas2d_mark_dirty(canvas);
+    sdlgui_render(gui);
+    REQUIRE(ps.paints == 2);
+    REQUIRE(sdlgui_canvas2d_get_command_count(canvas) == 2);
+
+    sdlgui_canvas2d_set_on_rebuild(canvas,
+        [](sdlgui_element_t e, void* ud) {
+            PaintState* s = static_cast<PaintState*>(ud);
+            ++s->rebuilds;
+            sdlgui_canvas2d_clear(e);
+        }, &ps);
+    sdlgui_canvas2d_mark_dirty(canvas);
+    sdlgui_render(gui);
+    REQUIRE(ps.rebuilds == 1);
+    REQUIRE(sdlgui_canvas2d_get_command_count(canvas) == 0);
+
+    sdlgui_canvas2d_set_on_paint(canvas, nullptr, nullptr);
+    sdlgui_canvas2d_mark_dirty(canvas);
+    sdlgui_render(gui);
+    REQUIRE(ps.paints == 2);
+
+    /* bad handles */
+    REQUIRE(sdlgui_canvas2d_create(nullptr, nullptr, 0, 0, 10, 10) == nullptr);
+    REQUIRE(sdlgui_canvas2d_get_command_count(nullptr) == 0);
+    REQUIRE(sdlgui_canvas2d_has_commands(nullptr) == 0);
+    REQUIRE(sdlgui_canvas2d_commands_dirty(nullptr) == 0);
+    sdlgui_canvas2d_fill_rect(nullptr, 0, 0, 1, 1, color, 1.0f);
+    sdlgui_canvas2d_polyline(nullptr, pts, 3, color, 1.0f, 0, 1.0f);
+    sdlgui_canvas2d_set_on_paint(nullptr, nullptr, nullptr);
+
+    sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 20, 20);
+    REQUIRE(panel != nullptr);
+    REQUIRE(sdlgui_canvas2d_get_command_count(panel) == 0);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+    sdlgui_canvas2d_clear(panel);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - ListDialog create, items, callbacks and bad handles", "[c_api][list_dialog]") {
+    sdlgui_t gui = sdlgui_create("ListDialog", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    SECTION("create with items, alias, getters and setters") {
+        sdlgui_list_dialog_item_t items[4] = {
+            {"a", "Alpha", 1, 0},
+            {"b", "Beta", 1, 1},
+            {"c", "Gamma", 0, 0},
+            {nullptr, nullptr, 1, 0},
+        };
+        sdlgui_element_t dlg = sdlgui_list_dialog_create(
+            gui, "Pick", "Choose one", items, 4, 0, 0);
+        REQUIRE(dlg != nullptr);
+        REQUIRE(std::string(sdlgui_element_get_type(dlg)) == "ListDialog");
+        REQUIRE(sdlgui_dialog_is_open(dlg) == 1);
+
+        sdlgui_rect_t rect{};
+        sdlgui_element_get_rect(dlg, &rect);
+        REQUIRE(rect.w == 460);
+        REQUIRE(rect.h == 340);
+        REQUIRE(rect.x == (800 - 460) / 2);
+        REQUIRE(rect.y == (600 - 340) / 2);
+
+        REQUIRE(std::string(sdlgui_list_dialog_get_title(dlg)) == "Pick");
+        REQUIRE(std::string(sdlgui_list_dialog_get_prompt(dlg)) == "Choose one");
+        char buf[32] = "x";
+        REQUIRE(sdlgui_list_dialog_get_title_buf(dlg, buf, sizeof(buf)) == 4u);
+        REQUIRE(std::string(buf) == "Pick");
+        REQUIRE(sdlgui_list_dialog_get_prompt_buf(dlg, buf, sizeof(buf)) == 10u);
+        REQUIRE(std::string(buf) == "Choose one");
+
+        REQUIRE(sdlgui_list_dialog_get_item_count(dlg) == 4u);
+        REQUIRE(sdlgui_list_dialog_get_selected_index(dlg) == 1);
+        REQUIRE(std::string(sdlgui_list_dialog_get_selected_id(dlg)) == "b");
+        /* NULL id/text became empty strings. */
+        char idBuf[8] = "x";
+        REQUIRE(sdlgui_list_dialog_get_selected_id_buf(dlg, idBuf, sizeof(idBuf)) == 1u);
+        REQUIRE(std::string(idBuf) == "b");
+
+        /* Alias factory with NULL title/prompt and default item set. */
+        sdlgui_element_t alias = sdlgui_choice_dialog_create(
+            gui, nullptr, nullptr, nullptr, 0, 300, 200);
+        REQUIRE(alias != nullptr);
+        REQUIRE(std::string(sdlgui_element_get_type(alias)) == "ListDialog");
+        sdlgui_element_get_rect(alias, &rect);
+        REQUIRE(rect.w == 300);
+        REQUIRE(rect.h == 200);
+        REQUIRE(std::string(sdlgui_list_dialog_get_title(alias)).empty());
+        REQUIRE(std::string(sdlgui_list_dialog_get_prompt(alias)).empty());
+        REQUIRE(sdlgui_list_dialog_get_item_count(alias) == 0u);
+        REQUIRE(sdlgui_list_dialog_get_selected_index(alias) == -1);
+        REQUIRE(sdlgui_list_dialog_get_selected_id(alias) == nullptr);
+        char emptyBuf[4] = "xyz";
+        REQUIRE(sdlgui_list_dialog_get_selected_id_buf(alias, emptyBuf, sizeof(emptyBuf)) == 0u);
+        REQUIRE(emptyBuf[0] == '\0');
+
+        sdlgui_list_dialog_set_title(dlg, "New title");
+        sdlgui_list_dialog_set_prompt(dlg, "New prompt");
+        REQUIRE(std::string(sdlgui_list_dialog_get_title(dlg)) == "New title");
+        REQUIRE(std::string(sdlgui_list_dialog_get_prompt(dlg)) == "New prompt");
+        sdlgui_list_dialog_set_title(dlg, nullptr);
+        REQUIRE(std::string(sdlgui_list_dialog_get_title(dlg)).empty());
+        sdlgui_list_dialog_set_prompt(dlg, nullptr);
+        REQUIRE(std::string(sdlgui_list_dialog_get_prompt(dlg)).empty());
+        sdlgui_list_dialog_set_button_labels(dlg, "Yes", "No");
+
+        sdlgui_list_dialog_item_t replacement[2] = {
+            {"x", "X", 0, 1},
+            {"y", "Y", 1, 0},
+        };
+        sdlgui_list_dialog_set_items(dlg, replacement, 2);
+        REQUIRE(sdlgui_list_dialog_get_item_count(dlg) == 2u);
+        /* Disabled current entry is skipped; first enabled is selected. */
+        REQUIRE(sdlgui_list_dialog_get_selected_index(dlg) == 1);
+        REQUIRE(std::string(sdlgui_list_dialog_get_selected_id(dlg)) == "y");
+        REQUIRE(sdlgui_list_dialog_set_selected_id(dlg, "x") == 0);
+        REQUIRE(sdlgui_list_dialog_set_selected_id(dlg, "missing") == 0);
+        REQUIRE(sdlgui_list_dialog_set_selected_id(dlg, "y") == 1);
+        REQUIRE(sdlgui_list_dialog_get_selected_index(dlg) == 1);
+
+        sdlgui_list_dialog_set_items(dlg, nullptr, 0);
+        REQUIRE(sdlgui_list_dialog_get_item_count(dlg) == 0u);
+        REQUIRE(sdlgui_list_dialog_confirm(dlg) == 0);
+
+        /* Generic factory registry accepts both names. */
+        sdlgui_element_t generic = sdlgui_create_widget(
+            gui, nullptr, "ListDialog", 5, 5, 300, 200);
+        REQUIRE(generic != nullptr);
+        REQUIRE(std::string(sdlgui_element_get_type(generic)) == "ListDialog");
+        sdlgui_element_t genericAlias = sdlgui_create_widget(
+            gui, nullptr, "ChoiceDialog", 5, 5, 300, 200);
+        REQUIRE(genericAlias != nullptr);
+        REQUIRE(std::string(sdlgui_element_get_type(genericAlias)) == "ListDialog");
+
+        /* Bad handles and wrong types record errors and return safe defaults. */
+        REQUIRE(sdlgui_list_dialog_create(nullptr, "t", "p", nullptr, 0, 0, 0) == nullptr);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        REQUIRE(sdlgui_choice_dialog_create(nullptr, nullptr, nullptr, nullptr, 0, 0, 0) == nullptr);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        REQUIRE(sdlgui_list_dialog_get_item_count(nullptr) == 0u);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        REQUIRE(sdlgui_list_dialog_get_selected_index(nullptr) == -1);
+        REQUIRE(sdlgui_list_dialog_get_selected_id(nullptr) == nullptr);
+        REQUIRE(sdlgui_list_dialog_set_selected_id(nullptr, "x") == 0);
+        REQUIRE(sdlgui_list_dialog_confirm(nullptr) == 0);
+        REQUIRE(sdlgui_list_dialog_get_title_buf(nullptr, buf, sizeof(buf)) == 0u);
+        REQUIRE(buf[0] == '\0');
+
+        sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 20, 20);
+        REQUIRE(panel != nullptr);
+        REQUIRE(sdlgui_list_dialog_get_item_count(panel) == 0u);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+        REQUIRE(sdlgui_list_dialog_get_selected_index(panel) == -1);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+        sdlgui_list_dialog_set_title(panel, "ignored");
+        sdlgui_list_dialog_set_prompt(panel, "ignored");
+        sdlgui_list_dialog_set_items(panel, nullptr, 0);
+        sdlgui_list_dialog_set_button_labels(panel, "a", "b");
+        sdlgui_list_dialog_set_on_select(panel, nullptr, nullptr);
+        sdlgui_list_dialog_set_on_cancel(panel, nullptr, nullptr);
+        sdlgui_list_dialog_set_on_selection_change(panel, nullptr, nullptr);
+        REQUIRE(sdlgui_list_dialog_get_selected_id(panel) == nullptr);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+    }
+
+    SECTION("confirm fires on_select and records result") {
+        sdlgui_list_dialog_item_t items[2] = {
+            {"a", "Alpha", 1, 0},
+            {"b", "Beta", 1, 1},
+        };
+        sdlgui_element_t dlg = sdlgui_list_dialog_create(
+            gui, "Pick", "Prompt", items, 2, 400, 300);
+        REQUIRE(dlg != nullptr);
+
+        struct SelectState {
+            int calls = 0;
+            sdlgui_element_t element = nullptr;
+            std::string id;
+            size_t index = SIZE_MAX;
+        } state;
+        sdlgui_list_dialog_set_on_select(dlg,
+            [](sdlgui_element_t element, const char* id, size_t index, void* userdata) {
+                auto* s = static_cast<SelectState*>(userdata);
+                ++s->calls;
+                s->element = element;
+                s->id = id ? id : "";
+                s->index = index;
+            }, &state);
+
+        REQUIRE(sdlgui_list_dialog_confirm(dlg) == 1);
+        REQUIRE(state.calls == 1);
+        REQUIRE(state.element == dlg);
+        REQUIRE(state.id == "b");
+        REQUIRE(state.index == 1u);
+        REQUIRE(sdlgui_dialog_is_open(dlg) == 0);
+        REQUIRE(static_cast<ListDialog*>((GUIElement*)dlg)->getResult() == 1);
+        REQUIRE(sdlgui_list_dialog_confirm(dlg) == 0);
+    }
+
+    SECTION("selection change callback fires on keyboard navigation") {
+        sdlgui_list_dialog_item_t items[3] = {
+            {"a", "Alpha", 1, 1},
+            {"b", "Beta", 1, 0},
+            {"c", "Gamma", 0, 0},
+        };
+        sdlgui_element_t dlg = sdlgui_list_dialog_create(
+            gui, "Pick", nullptr, items, 3, 400, 300);
+        REQUIRE(dlg != nullptr);
+
+        struct ChangeState {
+            int calls = 0;
+            sdlgui_element_t element = nullptr;
+            std::string id;
+            size_t index = SIZE_MAX;
+        } state;
+        sdlgui_list_dialog_set_on_selection_change(dlg,
+            [](sdlgui_element_t element, const char* id, size_t index, void* userdata) {
+                auto* s = static_cast<ChangeState*>(userdata);
+                ++s->calls;
+                s->element = element;
+                s->id = id ? id : "";
+                s->index = index;
+            }, &state);
+
+        SDL_Event down = keyDown(SDLK_DOWN);
+        sdlgui_process_event(gui, &down);
+        REQUIRE(state.calls == 1);
+        REQUIRE(state.element == dlg);
+        REQUIRE(state.id == "b");
+        REQUIRE(state.index == 1u);
+        REQUIRE(sdlgui_list_dialog_get_selected_index(dlg) == 1);
+        REQUIRE(std::string(sdlgui_list_dialog_get_selected_id(dlg)) == "b");
+    }
+
+    SECTION("Esc cancels, fires on_cancel and records -1") {
+        sdlgui_list_dialog_item_t items[1] = {
+            {"a", "Alpha", 1, 1},
+        };
+        sdlgui_element_t dlg = sdlgui_list_dialog_create(
+            gui, "Pick", nullptr, items, 1, 400, 300);
+        REQUIRE(dlg != nullptr);
+
+        struct CancelState {
+            int calls = 0;
+            sdlgui_element_t element = nullptr;
+        } state;
+        sdlgui_list_dialog_set_on_cancel(dlg,
+            [](sdlgui_element_t element, void* userdata) {
+                auto* s = static_cast<CancelState*>(userdata);
+                ++s->calls;
+                s->element = element;
+            }, &state);
+
+        SDL_Event esc = keyDown(SDLK_ESCAPE);
+        sdlgui_process_event(gui, &esc);
+        REQUIRE(state.calls == 1);
+        REQUIRE(state.element == dlg);
+        REQUIRE(sdlgui_dialog_is_open(dlg) == 0);
+        REQUIRE(static_cast<ListDialog*>((GUIElement*)dlg)->getResult() == -1);
+    }
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Explicit relayout (invalidate/flush/relayout_now)", "[c_api][relayout]") {
+    sdlgui_t gui = sdlgui_create("Relayout", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t box = sdlgui_panel_create(gui, nullptr, 0, 0, 400, 300);
+    REQUIRE(box != nullptr);
+    sdlgui_element_set_dock_layout(box, 0, 0, 0, 0, 0);
+
+    sdlgui_element_t top = sdlgui_panel_create(gui, box, 0, 0, 100, 50);
+    REQUIRE(top != nullptr);
+    sdlgui_element_set_dock(top, SDLGUI_DOCK_TOP);
+
+    sdlgui_element_t hidden = sdlgui_panel_create(gui, box, 0, 0, 100, 30);
+    REQUIRE(hidden != nullptr);
+    sdlgui_element_set_dock(hidden, SDLGUI_DOCK_TOP);
+
+    sdlgui_element_t fill = sdlgui_panel_create(gui, box, 0, 0, 100, 100);
+    REQUIRE(fill != nullptr);
+    sdlgui_element_set_dock(fill, SDLGUI_DOCK_FILL);
+
+    sdlgui_rect_t rect{};
+    sdlgui_element_get_rect(fill, &rect);
+    REQUIRE(rect.y == 80);
+
+    sdlgui_element_set_visible(hidden, 0);
+    sdlgui_element_invalidate_layout(fill);
+    sdlgui_update(gui);
+    sdlgui_element_get_rect(fill, &rect);
+    REQUIRE(rect.y == 50);
+
+    sdlgui_element_set_visible(hidden, 1);
+    sdlgui_element_invalidate_layout(fill);
+    sdlgui_flush_layout(gui);
+    sdlgui_element_get_rect(fill, &rect);
+    REQUIRE(rect.y == 80);
+
+    sdlgui_element_t centered = sdlgui_panel_create(gui, nullptr, 0, 0, 100, 50);
+    REQUIRE(centered != nullptr);
+    sdlgui_element_set_anchor(centered, sdlgui_anchor_center());
+    sdlgui_element_get_rect(centered, &rect);
+    REQUIRE(rect.x == 350);
+    REQUIRE(rect.y == 275);
+
+    sdlgui_element_set_size(centered, 200, 50);
+    sdlgui_relayout_now(gui);
+    sdlgui_element_get_rect(centered, &rect);
+    REQUIRE(rect.x == 300);
+    REQUIRE(rect.y == 275);
+
+    sdlgui_element_invalidate_layout(nullptr);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_flush_layout(nullptr);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_relayout_now(nullptr);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+
+    sdlgui_destroy(gui);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   Pillar 3: pointer callbacks, drag gestures and cursor shapes
+   ═══════════════════════════════════════════════════════════════════ */
+
+namespace {
+
+SDL_Event cPointerButton(SDL_EventType type, Uint8 button, int x, int y,
+                         Uint8 clicks = 1) {
+    SDL_Event event;
+    SDL_zero(event);
+    event.type = type;
+    event.button.type = type;
+    event.button.button = button;
+    event.button.clicks = clicks;
+    event.button.x = static_cast<float>(x);
+    event.button.y = static_cast<float>(y);
+    return event;
+}
+
+SDL_Event cPointerMotion(int x, int y) {
+    SDL_Event event;
+    SDL_zero(event);
+    event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.x = static_cast<float>(x);
+    event.motion.y = static_cast<float>(y);
+    return event;
+}
+
+SDL_Event cPointerWheel(int x, int y, float deltaX, float deltaY) {
+    SDL_Event event;
+    SDL_zero(event);
+    event.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.mouse_x = static_cast<float>(x);
+    event.wheel.mouse_y = static_cast<float>(y);
+    event.wheel.x = deltaX;
+    event.wheel.y = deltaY;
+    return event;
+}
+
+int cCountButtonDownHook(sdlgui_element_t, const SDL_Event* event,
+                         int, int, void* userdata) {
+    if (event && event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        ++*static_cast<int*>(userdata);
+    }
+    return 0;
+}
+
+struct CmpPointerState {
+    std::vector<std::string> order;
+    sdlgui_pointer_event_t childDown{};
+    sdlgui_pointer_event_t parentDown{};
+    sdlgui_pointer_event_t childUp{};
+    sdlgui_pointer_event_t childMove{};
+    sdlgui_pointer_event_t childWheel{};
+    sdlgui_pointer_event_t parentWheel{};
+    sdlgui_element_t childSeen = nullptr;
+    sdlgui_element_t parentSeen = nullptr;
+    int childDownCalls = 0;
+    int parentDownCalls = 0;
+    int consumeDown = 0;
+};
+
+int cChildDown(sdlgui_element_t element, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CmpPointerState*>(userdata);
+    s->order.push_back("child-down");
+    s->childDown = *event;
+    s->childSeen = element;
+    ++s->childDownCalls;
+    return s->consumeDown;
+}
+
+int cParentDown(sdlgui_element_t element, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CmpPointerState*>(userdata);
+    s->order.push_back("parent-down");
+    s->parentDown = *event;
+    s->parentSeen = element;
+    ++s->parentDownCalls;
+    return 0;
+}
+
+int cChildUp(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CmpPointerState*>(userdata);
+    s->order.push_back("child-up");
+    s->childUp = *event;
+    return 0;
+}
+
+int cParentUp(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CmpPointerState*>(userdata);
+    s->order.push_back("parent-up");
+    (void)event;
+    return 0;
+}
+
+int cChildMove(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CmpPointerState*>(userdata);
+    s->order.push_back("child-move");
+    s->childMove = *event;
+    return 0;
+}
+
+int cParentMove(sdlgui_element_t, const sdlgui_pointer_event_t*, void* userdata) {
+    auto* s = static_cast<CmpPointerState*>(userdata);
+    s->order.push_back("parent-move");
+    return 0;
+}
+
+int cChildWheel(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CmpPointerState*>(userdata);
+    s->order.push_back("child-wheel");
+    s->childWheel = *event;
+    return 0;
+}
+
+int cParentWheel(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CmpPointerState*>(userdata);
+    s->order.push_back("parent-wheel");
+    s->parentWheel = *event;
+    return 0;
+}
+
+int cAddOrder(const char* label, void* userdata) {
+    static_cast<CmpPointerState*>(userdata)->order.push_back(label);
+    return 0;
+}
+
+int cChildEnter(sdlgui_element_t, const sdlgui_pointer_event_t*, void* userdata) {
+    return cAddOrder("child-enter", userdata);
+}
+
+int cParentEnter(sdlgui_element_t, const sdlgui_pointer_event_t*, void* userdata) {
+    return cAddOrder("parent-enter", userdata);
+}
+
+int cChildLeave(sdlgui_element_t, const sdlgui_pointer_event_t*, void* userdata) {
+    return cAddOrder("child-leave", userdata);
+}
+
+int cParentLeave(sdlgui_element_t, const sdlgui_pointer_event_t*, void* userdata) {
+    return cAddOrder("parent-leave", userdata);
+}
+
+struct CDragState {
+    sdlgui_pointer_event_t start{};
+    sdlgui_pointer_event_t move{};
+    sdlgui_pointer_event_t end{};
+    int starts = 0;
+    int moves = 0;
+    int ends = 0;
+};
+
+int cDragStart(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CDragState*>(userdata);
+    ++s->starts;
+    s->start = *event;
+    return 0;
+}
+
+int cDragMove(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CDragState*>(userdata);
+    ++s->moves;
+    s->move = *event;
+    return 0;
+}
+
+int cDragEnd(sdlgui_element_t, const sdlgui_pointer_event_t* event, void* userdata) {
+    auto* s = static_cast<CDragState*>(userdata);
+    ++s->ends;
+    s->end = *event;
+    return 0;
+}
+
+} // namespace
+
+TEST_CASE("C API - Pointer callbacks bubble, carry fields and consume",
+          "[c_api][pointer]") {
+    sdlgui_t gui = sdlgui_create("Pointer", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t parent = sdlgui_panel_create(gui, nullptr, 10, 10, 300, 200);
+    sdlgui_element_t child = sdlgui_panel_create(gui, parent, 20, 20, 100, 100);
+    REQUIRE(parent != nullptr);
+    REQUIRE(child != nullptr);
+
+    CmpPointerState state;
+    sdlgui_element_set_on_pointer_down(child, cChildDown, &state);
+    sdlgui_element_set_on_pointer_down(parent, cParentDown, &state);
+    sdlgui_element_set_on_pointer_up(child, cChildUp, &state);
+    sdlgui_element_set_on_pointer_up(parent, cParentUp, &state);
+    sdlgui_element_set_on_pointer_move(child, cChildMove, &state);
+    sdlgui_element_set_on_pointer_move(parent, cParentMove, &state);
+    sdlgui_element_set_on_wheel(child, cChildWheel, &state);
+    sdlgui_element_set_on_wheel(parent, cParentWheel, &state);
+    REQUIRE(sdlgui_last_error()[0] == '\0');
+
+    int childHookDowns = 0;
+    int parentHookDowns = 0;
+    sdlgui_element_set_event_hook(child, cCountButtonDownHook, &childHookDowns);
+    sdlgui_element_set_event_hook(parent, cCountButtonDownHook, &parentHookDowns);
+
+    SDL_SetModState(SDL_KMOD_LSHIFT);
+    SDL_Event down = cPointerButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 50, 60, 3);
+    sdlgui_process_event(gui, &down);
+    SDL_SetModState(SDL_KMOD_NONE);
+
+    REQUIRE(state.order == std::vector<std::string>{"child-down", "parent-down"});
+    REQUIRE(state.childSeen == child);
+    REQUIRE(state.parentSeen == parent);
+    REQUIRE(state.childDown.window_x == 50);
+    REQUIRE(state.childDown.window_y == 60);
+    REQUIRE(state.childDown.local_x == 20);
+    REQUIRE(state.childDown.local_y == 30);
+    REQUIRE(state.childDown.button == SDLGUI_POINTER_BUTTON_LEFT);
+    REQUIRE(state.childDown.click_count == 3);
+    REQUIRE((state.childDown.modifiers & static_cast<uint32_t>(SDL_KMOD_LSHIFT)) != 0);
+    REQUIRE(static_cast<int>(state.childDown.wheel_x) == 0);
+    REQUIRE(static_cast<int>(state.childDown.wheel_y) == 0);
+    REQUIRE(state.parentDown.window_x == 50);
+    REQUIRE(state.parentDown.window_y == 60);
+    REQUIRE(state.parentDown.local_x == 40);
+    REQUIRE(state.parentDown.local_y == 50);
+
+    state.order.clear();
+    SDL_Event up = cPointerButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT, 50, 60, 1);
+    sdlgui_process_event(gui, &up);
+    REQUIRE(state.order == std::vector<std::string>{"child-up", "parent-up"});
+    REQUIRE(state.childUp.button == SDLGUI_POINTER_BUTTON_RIGHT);
+    REQUIRE(state.childUp.click_count == 1);
+    REQUIRE(state.childUp.local_x == 20);
+    REQUIRE(state.childUp.local_y == 30);
+
+    state.order.clear();
+    SDL_Event motion = cPointerMotion(50, 60);
+    sdlgui_process_event(gui, &motion);
+    REQUIRE(state.order == std::vector<std::string>{"child-move", "parent-move"});
+    REQUIRE(state.childMove.window_x == 50);
+    REQUIRE(state.childMove.window_y == 60);
+    REQUIRE(state.childMove.local_x == 20);
+    REQUIRE(state.childMove.local_y == 30);
+    REQUIRE(state.childMove.button == SDLGUI_POINTER_BUTTON_NONE);
+
+    state.order.clear();
+    SDL_Event wheel = cPointerWheel(50, 60, -1.0f, 3.0f);
+    sdlgui_process_event(gui, &wheel);
+    REQUIRE(state.order == std::vector<std::string>{"child-wheel", "parent-wheel"});
+    REQUIRE(state.childWheel.window_x == 50);
+    REQUIRE(state.childWheel.window_y == 60);
+    REQUIRE(state.childWheel.local_x == 20);
+    REQUIRE(state.childWheel.local_y == 30);
+    REQUIRE(state.childWheel.button == SDLGUI_POINTER_BUTTON_NONE);
+    REQUIRE(static_cast<int>(state.childWheel.wheel_x) == -1);
+    REQUIRE(static_cast<int>(state.childWheel.wheel_y) == 3);
+    REQUIRE(state.parentWheel.local_x == 40);
+    REQUIRE(state.parentWheel.local_y == 50);
+    REQUIRE(static_cast<int>(state.parentWheel.wheel_y) == 3);
+
+    /* Returning 1 consumes: no parent callback and no legacy handleEvent. */
+    state.order.clear();
+    state.childDownCalls = 0;
+    state.parentDownCalls = 0;
+    childHookDowns = 0;
+    parentHookDowns = 0;
+    state.consumeDown = 1;
+    sdlgui_process_event(gui, &down);
+    REQUIRE(state.order == std::vector<std::string>{"child-down"});
+    REQUIRE(state.childDownCalls == 1);
+    REQUIRE(state.parentDownCalls == 0);
+    REQUIRE(childHookDowns == 0);
+    REQUIRE(parentHookDowns == 0);
+
+    /* Returning 0 lets both bubbling and legacy handling continue. */
+    state.order.clear();
+    state.childDownCalls = 0;
+    state.parentDownCalls = 0;
+    state.consumeDown = 0;
+    sdlgui_process_event(gui, &down);
+    REQUIRE(state.order == std::vector<std::string>{"child-down", "parent-down"});
+    REQUIRE(state.childDownCalls == 1);
+    REQUIRE(state.parentDownCalls == 1);
+    REQUIRE(childHookDowns == 1);
+    REQUIRE(parentHookDowns == 1);
+
+    /* NULL clears the callback. */
+    sdlgui_element_set_on_pointer_down(child, nullptr, nullptr);
+    state.order.clear();
+    state.childDownCalls = 0;
+    state.parentDownCalls = 0;
+    sdlgui_process_event(gui, &down);
+    REQUIRE(state.childDownCalls == 0);
+    REQUIRE(state.parentDownCalls == 1);
+    REQUIRE(state.order == std::vector<std::string>{"parent-down"});
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Pointer hover enter and leave callbacks", "[c_api][pointer]") {
+    sdlgui_t gui = sdlgui_create("PointerHover", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t parent = sdlgui_panel_create(gui, nullptr, 0, 0, 300, 200);
+    sdlgui_element_t child = sdlgui_panel_create(gui, parent, 10, 10, 80, 80);
+    REQUIRE(parent != nullptr);
+    REQUIRE(child != nullptr);
+
+    CmpPointerState state;
+    sdlgui_element_set_on_hover_enter(parent, cParentEnter, &state);
+    sdlgui_element_set_on_hover_leave(parent, cParentLeave, &state);
+    sdlgui_element_set_on_hover_enter(child, cChildEnter, &state);
+    sdlgui_element_set_on_hover_leave(child, cChildLeave, &state);
+
+    SDL_Event outside = cPointerMotion(400, 400);
+    sdlgui_process_event(gui, &outside);
+    REQUIRE(state.order.empty());
+
+    SDL_Event inside = cPointerMotion(50, 50);
+    sdlgui_process_event(gui, &inside);
+    REQUIRE(state.order == std::vector<std::string>{"child-enter", "parent-enter"});
+
+    state.order.clear();
+    SDL_Event insideAgain = cPointerMotion(51, 51);
+    sdlgui_process_event(gui, &insideAgain);
+    REQUIRE(state.order.empty());
+
+    state.order.clear();
+    sdlgui_process_event(gui, &outside);
+    REQUIRE(state.order == std::vector<std::string>{"child-leave", "parent-leave"});
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Drag callbacks auto-capture and clear", "[c_api][pointer][drag]") {
+    sdlgui_t gui = sdlgui_create("Drag", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t element = sdlgui_panel_create(gui, nullptr, 50, 50, 100, 100);
+    REQUIRE(element != nullptr);
+
+    CDragState state;
+    sdlgui_element_set_on_drag_start(element, cDragStart, &state);
+    sdlgui_element_set_on_drag_move(element, cDragMove, &state);
+    sdlgui_element_set_on_drag_end(element, cDragEnd, &state);
+    REQUIRE(sdlgui_last_error()[0] == '\0');
+
+    SDL_Event down = cPointerButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 60, 70, 1);
+    sdlgui_process_event(gui, &down);
+    REQUIRE(state.starts == 1);
+    REQUIRE(state.start.button == SDLGUI_POINTER_BUTTON_LEFT);
+    REQUIRE(state.start.window_x == 60);
+    REQUIRE(state.start.window_y == 70);
+    REQUIRE(state.start.local_x == 10);
+    REQUIRE(state.start.local_y == 20);
+    REQUIRE(state.start.click_count == 1);
+
+    /* Drag auto-captured: move far outside the element bounds. */
+    SDL_Event motionOutside = cPointerMotion(400, 300);
+    sdlgui_process_event(gui, &motionOutside);
+    REQUIRE(state.moves == 1);
+    REQUIRE(state.move.window_x == 400);
+    REQUIRE(state.move.window_y == 300);
+    REQUIRE(state.move.local_x == 350);
+    REQUIRE(state.move.local_y == 250);
+    REQUIRE(state.move.button == SDLGUI_POINTER_BUTTON_NONE);
+
+    SDL_Event upOutside = cPointerButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 400, 300, 1);
+    sdlgui_process_event(gui, &upOutside);
+    REQUIRE(state.ends == 1);
+    REQUIRE(state.end.button == SDLGUI_POINTER_BUTTON_LEFT);
+    REQUIRE(state.end.window_x == 400);
+    REQUIRE(state.end.window_y == 300);
+    REQUIRE(state.end.local_x == 350);
+    REQUIRE(state.end.local_y == 250);
+
+    /* Capture released after the drag ends. */
+    SDL_Event lateMotion = cPointerMotion(410, 310);
+    SDL_Event lateUp = cPointerButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 410, 310, 1);
+    sdlgui_process_event(gui, &lateMotion);
+    sdlgui_process_event(gui, &lateUp);
+    REQUIRE(state.moves == 1);
+    REQUIRE(state.ends == 1);
+
+    /* Clearing drag_move stops move calls but start/end still fire. */
+    sdlgui_element_set_on_drag_move(element, nullptr, nullptr);
+    sdlgui_process_event(gui, &down);
+    sdlgui_process_event(gui, &motionOutside);
+    sdlgui_process_event(gui, &upOutside);
+    REQUIRE(state.starts == 2);
+    REQUIRE(state.moves == 1);
+    REQUIRE(state.ends == 2);
+
+    /* Clearing all drag callbacks stops the gesture entirely. */
+    sdlgui_element_set_on_drag_start(element, nullptr, nullptr);
+    sdlgui_element_set_on_drag_end(element, nullptr, nullptr);
+    sdlgui_process_event(gui, &down);
+    sdlgui_process_event(gui, &motionOutside);
+    sdlgui_process_event(gui, &upOutside);
+    REQUIRE(state.starts == 2);
+    REQUIRE(state.moves == 1);
+    REQUIRE(state.ends == 2);
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Cursor shapes and manager resolution", "[c_api][pointer][cursor]") {
+    sdlgui_t gui = sdlgui_create("CursorShape", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t root = sdlgui_panel_create(gui, nullptr, 0, 0, 300, 200);
+    sdlgui_element_t child = sdlgui_panel_create(gui, root, 20, 20, 100, 100);
+    sdlgui_element_t button = sdlgui_button_create(gui, child, 10, 10, 50, 30, "Go");
+    REQUIRE(root != nullptr);
+    REQUIRE(child != nullptr);
+    REQUIRE(button != nullptr);
+
+    const sdlgui_cursor_shape_t shapes[] = {
+        SDLGUI_CURSOR_DEFAULT,
+        SDLGUI_CURSOR_POINTER,
+        SDLGUI_CURSOR_SHAPE_TEXT,
+        SDLGUI_CURSOR_MOVE,
+        SDLGUI_CURSOR_RESIZE_HORIZONTAL,
+        SDLGUI_CURSOR_RESIZE_VERTICAL,
+        SDLGUI_CURSOR_CROSSHAIR,
+        SDLGUI_CURSOR_WAIT,
+    };
+    for (sdlgui_cursor_shape_t shape : shapes) {
+        sdlgui_element_set_cursor_shape(root, shape);
+        REQUIRE(sdlgui_last_error()[0] == '\0');
+        REQUIRE(sdlgui_element_get_cursor_shape(root) == shape);
+    }
+
+    sdlgui_element_set_cursor_shape(root, SDLGUI_CURSOR_MOVE);
+    sdlgui_element_set_cursor_shape(child, SDLGUI_CURSOR_SHAPE_TEXT);
+    sdlgui_element_set_cursor_shape(button, SDLGUI_CURSOR_POINTER);
+    REQUIRE(sdlgui_element_get_cursor_shape(root) == SDLGUI_CURSOR_MOVE);
+    REQUIRE(sdlgui_element_get_cursor_shape(child) == SDLGUI_CURSOR_SHAPE_TEXT);
+    REQUIRE(sdlgui_element_get_cursor_shape(button) == SDLGUI_CURSOR_POINTER);
+    REQUIRE(sdlgui_get_hovered_cursor_shape(gui) == SDLGUI_CURSOR_DEFAULT);
+
+    /* button abs = (30,30) 50x30; child abs = (20,20) 100x100. */
+    REQUIRE(sdlgui_get_cursor_shape_at(gui, 45, 45) == SDLGUI_CURSOR_POINTER);
+    REQUIRE(sdlgui_get_cursor_shape_at(gui, 25, 25) == SDLGUI_CURSOR_SHAPE_TEXT);
+    REQUIRE(sdlgui_get_cursor_shape_at(gui, 5, 5) == SDLGUI_CURSOR_MOVE);
+    REQUIRE(sdlgui_get_cursor_shape_at(gui, 400, 400) == SDLGUI_CURSOR_DEFAULT);
+
+    SDL_Event overButton = cPointerMotion(45, 45);
+    sdlgui_process_event(gui, &overButton);
+    REQUIRE(sdlgui_get_hovered_cursor_shape(gui) == SDLGUI_CURSOR_POINTER);
+
+    SDL_Event overChild = cPointerMotion(25, 25);
+    sdlgui_process_event(gui, &overChild);
+    REQUIRE(sdlgui_get_hovered_cursor_shape(gui) == SDLGUI_CURSOR_SHAPE_TEXT);
+
+    SDL_Event overRoot = cPointerMotion(5, 5);
+    sdlgui_process_event(gui, &overRoot);
+    REQUIRE(sdlgui_get_hovered_cursor_shape(gui) == SDLGUI_CURSOR_MOVE);
+
+    SDL_Event outside = cPointerMotion(400, 400);
+    sdlgui_process_event(gui, &outside);
+    REQUIRE(sdlgui_get_hovered_cursor_shape(gui) == SDLGUI_CURSOR_DEFAULT);
+
+    /* Disabled button is skipped; the enabled child shape applies. */
+    sdlgui_element_set_enabled(button, 0);
+    REQUIRE(sdlgui_get_cursor_shape_at(gui, 45, 45) == SDLGUI_CURSOR_SHAPE_TEXT);
+    sdlgui_element_set_enabled(button, 1);
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Pointer and cursor invalid handles record errors",
+          "[c_api][pointer]") {
+    int dummyCalls = 0;
+    auto dummy = [](sdlgui_element_t, const sdlgui_pointer_event_t*, void* ud) {
+        ++*static_cast<int*>(ud);
+        return 0;
+    };
+
+    sdlgui_element_set_on_pointer_down(nullptr, dummy, &dummyCalls);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_element_set_on_pointer_up(nullptr, dummy, &dummyCalls);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_element_set_on_pointer_move(nullptr, dummy, &dummyCalls);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_element_set_on_wheel(nullptr, dummy, &dummyCalls);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_element_set_on_hover_enter(nullptr, dummy, &dummyCalls);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_element_set_on_hover_leave(nullptr, dummy, &dummyCalls);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_element_set_on_drag_start(nullptr, dummy, &dummyCalls);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_element_set_on_drag_move(nullptr, dummy, &dummyCalls);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_element_set_on_drag_end(nullptr, dummy, &dummyCalls);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+
+    sdlgui_element_set_cursor_shape(nullptr, SDLGUI_CURSOR_SHAPE_TEXT);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    REQUIRE(sdlgui_element_get_cursor_shape(nullptr) == SDLGUI_CURSOR_DEFAULT);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    REQUIRE(sdlgui_get_hovered_cursor_shape(nullptr) == SDLGUI_CURSOR_DEFAULT);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    REQUIRE(sdlgui_get_cursor_shape_at(nullptr, 0, 0) == SDLGUI_CURSOR_DEFAULT);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    REQUIRE(dummyCalls == 0);
+
+    sdlgui_t gui = sdlgui_create("Errors", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+    sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 50, 50);
+    REQUIRE(panel != nullptr);
+
+    sdlgui_element_set_cursor_shape(panel, SDLGUI_CURSOR_CROSSHAIR);
+    REQUIRE(sdlgui_last_error()[0] == '\0');
+    REQUIRE(sdlgui_element_get_cursor_shape(panel) == SDLGUI_CURSOR_CROSSHAIR);
+    REQUIRE(sdlgui_last_error()[0] == '\0');
+
+    sdlgui_destroy(gui);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   Pillar 5: WorldView camera/zoom + Canvas2D ViewTransform
+   ═══════════════════════════════════════════════════════════════════ */
+
+TEST_CASE("C API - WorldView camera, zoom, pan and clamping", "[c_api][world_view]") {
+    sdlgui_t gui = sdlgui_create("WorldView", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t view = sdlgui_world_view_create(gui, nullptr, 0, 0, 400, 300);
+    REQUIRE(view != nullptr);
+    REQUIRE(std::string(sdlgui_element_get_type(view)) == "WorldView");
+    REQUIRE(sdlgui_last_error()[0] == '\0');
+
+    REQUIRE(sdlgui_world_view_get_world_width(view) == 400);
+    REQUIRE(sdlgui_world_view_get_world_height(view) == 300);
+
+    int cx = -1, cy = -1;
+    sdlgui_world_view_get_camera(view, &cx, &cy);
+    REQUIRE(cx == 0);
+    REQUIRE(cy == 0);
+    REQUIRE(sdlgui_world_view_get_zoom(view) == Catch::Approx(1.0f));
+    REQUIRE(sdlgui_world_view_get_min_zoom(view) == Catch::Approx(0.25f));
+    REQUIRE(sdlgui_world_view_get_max_zoom(view) == Catch::Approx(8.0f));
+
+    SECTION("world size, camera, pan and center") {
+        sdlgui_world_view_set_world_size(view, 800, 600);
+        REQUIRE(sdlgui_world_view_get_world_width(view) == 800);
+        REQUIRE(sdlgui_world_view_get_world_height(view) == 600);
+
+        sdlgui_world_view_set_camera(view, 100, 150);
+        sdlgui_world_view_get_camera(view, &cx, &cy);
+        REQUIRE(cx == 100);
+        REQUIRE(cy == 150);
+
+        sdlgui_world_view_pan_by(view, 1000, 0);
+        sdlgui_world_view_get_camera(view, &cx, &cy);
+        REQUIRE(cx == 400);
+        REQUIRE(cy == 150);
+        sdlgui_world_view_pan_by(view, -500, -1000);
+        sdlgui_world_view_get_camera(view, &cx, &cy);
+        REQUIRE(cx == 0);
+        REQUIRE(cy == 0);
+
+        sdlgui_world_view_center_on(view, 500, 400);
+        sdlgui_world_view_get_camera(view, &cx, &cy);
+        REQUIRE(cx == 300);
+        REQUIRE(cy == 250);
+
+        sdlgui_world_view_pan_by_screen(view, 50, -40);
+        sdlgui_world_view_get_camera(view, &cx, &cy);
+        REQUIRE(cx == 350);
+        REQUIRE(cy == 210);
+
+        /* World smaller than the view clamps the camera to zero. */
+        sdlgui_world_view_set_world_size(view, 100, 100);
+        sdlgui_world_view_set_camera(view, 50, 50);
+        sdlgui_world_view_get_camera(view, &cx, &cy);
+        REQUIRE(cx == 0);
+        REQUIRE(cy == 0);
+    }
+
+    SECTION("zoom clamping, limits and transform") {
+        sdlgui_world_view_set_world_size(view, 2000, 2000);
+        sdlgui_world_view_set_zoom(view, 100.0f);
+        REQUIRE(sdlgui_world_view_get_zoom(view) == Catch::Approx(8.0f));
+        sdlgui_world_view_set_zoom(view, 0.001f);
+        REQUIRE(sdlgui_world_view_get_zoom(view) == Catch::Approx(0.25f));
+
+        sdlgui_world_view_set_zoom_limits(view, 0.5f, 4.0f);
+        REQUIRE(sdlgui_world_view_get_min_zoom(view) == Catch::Approx(0.5f));
+        REQUIRE(sdlgui_world_view_get_max_zoom(view) == Catch::Approx(4.0f));
+        REQUIRE(sdlgui_world_view_get_zoom(view) == Catch::Approx(0.5f));
+        sdlgui_world_view_set_zoom(view, 10.0f);
+        REQUIRE(sdlgui_world_view_get_zoom(view) == Catch::Approx(4.0f));
+
+        sdlgui_world_view_set_zoom_limits(view, 0.25f, 8.0f);
+        sdlgui_world_view_set_zoom(view, 2.0f);
+        sdlgui_world_view_set_camera(view, 100, 80);
+        sdlgui_view_transform_t vt{};
+        sdlgui_world_view_get_view_transform(view, &vt);
+        REQUIRE(vt.scale == Catch::Approx(2.0f));
+        REQUIRE(vt.offset_x == Catch::Approx(-200.0f));
+        REQUIRE(vt.offset_y == Catch::Approx(-160.0f));
+    }
+
+    SECTION("world_to_screen / screen_to_world roundtrip and zoomAt anchor") {
+        sdlgui_world_view_set_world_size(view, 3000, 3000);
+        sdlgui_world_view_set_camera(view, 100, 150);
+        sdlgui_world_view_set_zoom(view, 1.0f);
+        int sx = -1, sy = -1, wx = -1, wy = -1;
+        sdlgui_world_view_world_to_screen(view, 500, 400, &sx, &sy);
+        REQUIRE(sx == 400);
+        REQUIRE(sy == 250);
+        sdlgui_world_view_screen_to_world(view, sx, sy, &wx, &wy);
+        REQUIRE(wx == 500);
+        REQUIRE(wy == 400);
+
+        for (float zoom : {0.5f, 1.0f, 2.0f, 3.7f}) {
+            sdlgui_world_view_set_zoom(view, zoom);
+            sdlgui_world_view_set_camera(view, 123, 77);
+            sdlgui_world_view_world_to_screen(view, 321, 234, &sx, &sy);
+            sdlgui_world_view_screen_to_world(view, sx, sy, &wx, &wy);
+            REQUIRE(std::abs(wx - 321) <= 1);
+            REQUIRE(std::abs(wy - 234) <= 1);
+        }
+
+        sdlgui_world_view_set_zoom(view, 1.5f);
+        sdlgui_world_view_set_camera(view, 300, 200);
+        sdlgui_view_transform_t before{};
+        sdlgui_world_view_get_view_transform(view, &before);
+        const float anchor_world_x = (180.0f - before.offset_x) / before.scale;
+        const float anchor_world_y = (140.0f - before.offset_y) / before.scale;
+        sdlgui_world_view_zoom_at(view, 180, 140, 1.8f);
+        REQUIRE(sdlgui_world_view_get_zoom(view) == Catch::Approx(2.7f));
+        sdlgui_view_transform_t after{};
+        sdlgui_world_view_get_view_transform(view, &after);
+        REQUIRE(anchor_world_x * after.scale + after.offset_x ==
+                Catch::Approx(180.0f).margin(0.02f));
+        REQUIRE(anchor_world_y * after.scale + after.offset_y ==
+                Catch::Approx(140.0f).margin(0.02f));
+
+        sdlgui_world_view_zoom_by(view, 2.0f);
+        REQUIRE(sdlgui_world_view_get_zoom(view) == Catch::Approx(5.4f));
+    }
+
+    SECTION("gesture flags") {
+        REQUIRE(sdlgui_world_view_is_pan_by_drag_enabled(view) == 1);
+        REQUIRE(sdlgui_world_view_is_wheel_zoom_enabled(view) == 1);
+        REQUIRE(sdlgui_world_view_get_wheel_zoom_factor(view) == Catch::Approx(1.1f));
+
+        sdlgui_world_view_set_pan_by_drag_enabled(view, 0);
+        REQUIRE(sdlgui_world_view_is_pan_by_drag_enabled(view) == 0);
+        sdlgui_world_view_set_pan_by_drag_enabled(view, 1);
+        REQUIRE(sdlgui_world_view_is_pan_by_drag_enabled(view) == 1);
+
+        sdlgui_world_view_set_wheel_zoom_enabled(view, 0);
+        REQUIRE(sdlgui_world_view_is_wheel_zoom_enabled(view) == 0);
+        sdlgui_world_view_set_wheel_zoom_enabled(view, 1);
+        REQUIRE(sdlgui_world_view_is_wheel_zoom_enabled(view) == 1);
+
+        sdlgui_world_view_set_wheel_zoom_factor(view, 2.0f);
+        REQUIRE(sdlgui_world_view_get_wheel_zoom_factor(view) == Catch::Approx(2.0f));
+        sdlgui_world_view_set_wheel_zoom_factor(view, -1.0f);
+        REQUIRE(sdlgui_world_view_get_wheel_zoom_factor(view) == Catch::Approx(2.0f));
+    }
+
+    SECTION("camera changed callback and clear") {
+        struct CallbackState {
+            int calls = 0;
+            sdlgui_element_t seen = nullptr;
+            void* magic = nullptr;
+        } state;
+        int magic = 42;
+
+        sdlgui_world_view_set_world_size(view, 800, 600);
+        sdlgui_world_view_set_on_camera_changed(view,
+            [](sdlgui_element_t elem, void* ud) {
+                auto* s = static_cast<CallbackState*>(ud);
+                ++s->calls;
+                s->seen = elem;
+            }, &state);
+        REQUIRE(sdlgui_last_error()[0] == '\0');
+
+        sdlgui_world_view_set_camera(view, 100, 100);
+        REQUIRE(state.calls == 1);
+        REQUIRE(state.seen == view);
+        sdlgui_world_view_set_camera(view, 100, 100);
+        REQUIRE(state.calls == 1);
+        sdlgui_world_view_set_zoom(view, 2.0f);
+        REQUIRE(state.calls == 2);
+
+        sdlgui_world_view_set_on_camera_changed(view, nullptr, nullptr);
+        sdlgui_world_view_set_camera(view, 50, 50);
+        REQUIRE(state.calls == 2);
+        (void)magic;
+        (void)state.magic;
+    }
+
+    SECTION("invalid handles and type safety") {
+        sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 20, 20);
+        REQUIRE(panel != nullptr);
+
+        int x = 7, y = 7;
+        sdlgui_world_view_get_camera(nullptr, &x, &y);
+        REQUIRE(x == 0);
+        REQUIRE(y == 0);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+
+        sdlgui_world_view_get_camera(panel, &x, &y);
+        REQUIRE(x == 0);
+        REQUIRE(y == 0);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+
+        sdlgui_world_view_world_to_screen(nullptr, 10, 20, &x, &y);
+        REQUIRE(x == 0);
+        REQUIRE(y == 0);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        sdlgui_world_view_world_to_screen(panel, 10, 20, &x, &y);
+        REQUIRE(x == 0);
+        REQUIRE(y == 0);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+
+        sdlgui_world_view_screen_to_world(nullptr, 10, 20, &x, &y);
+        REQUIRE(x == 0);
+        REQUIRE(y == 0);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        sdlgui_world_view_screen_to_world(panel, 10, 20, &x, &y);
+        REQUIRE(x == 0);
+        REQUIRE(y == 0);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+
+        sdlgui_view_transform_t vt{};
+        sdlgui_world_view_get_view_transform(nullptr, &vt);
+        REQUIRE(vt.scale == Catch::Approx(1.0f));
+        REQUIRE(vt.offset_x == Catch::Approx(0.0f));
+        REQUIRE(vt.offset_y == Catch::Approx(0.0f));
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        sdlgui_world_view_get_view_transform(panel, &vt);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+
+        REQUIRE(sdlgui_world_view_get_world_width(nullptr) == 0);
+        REQUIRE(sdlgui_world_view_get_world_height(panel) == 0);
+        REQUIRE(sdlgui_world_view_get_zoom(nullptr) == Catch::Approx(1.0f));
+        REQUIRE(sdlgui_world_view_get_min_zoom(panel) == Catch::Approx(1.0f));
+        REQUIRE(sdlgui_world_view_get_max_zoom(nullptr) == Catch::Approx(1.0f));
+        REQUIRE(sdlgui_world_view_is_pan_by_drag_enabled(nullptr) == 0);
+        REQUIRE(sdlgui_world_view_is_wheel_zoom_enabled(panel) == 0);
+        REQUIRE(sdlgui_world_view_get_wheel_zoom_factor(nullptr) == Catch::Approx(1.0f));
+
+        sdlgui_world_view_set_world_size(nullptr, 10, 10);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        sdlgui_world_view_set_camera(panel, 10, 10);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+        sdlgui_world_view_pan_by(nullptr, 1, 1);
+        sdlgui_world_view_pan_by_screen(panel, 1, 1);
+        sdlgui_world_view_center_on(nullptr, 1, 1);
+        sdlgui_world_view_set_zoom(panel, 2.0f);
+        sdlgui_world_view_set_zoom_limits(nullptr, 1.0f, 2.0f);
+        sdlgui_world_view_zoom_by(panel, 2.0f);
+        sdlgui_world_view_zoom_at(nullptr, 1, 1, 2.0f);
+        sdlgui_world_view_set_pan_by_drag_enabled(panel, 0);
+        sdlgui_world_view_set_wheel_zoom_enabled(nullptr, 0);
+        sdlgui_world_view_set_wheel_zoom_factor(panel, 2.0f);
+        sdlgui_world_view_set_on_camera_changed(nullptr, nullptr, nullptr);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+
+        REQUIRE(sdlgui_world_view_create(nullptr, nullptr, 0, 0, 10, 10) == nullptr);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    }
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - WorldView canvas content and transform sync", "[c_api][world_view][canvas2d]") {
+    sdlgui_t gui = sdlgui_create("WorldViewCanvas", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t view = sdlgui_world_view_create(gui, nullptr, 10, 10, 200, 150);
+    REQUIRE(view != nullptr);
+    sdlgui_world_view_set_world_size(view, 1000, 1000);
+    sdlgui_world_view_set_camera(view, 100, 100);
+    sdlgui_world_view_set_zoom(view, 2.0f);
+
+    REQUIRE(sdlgui_world_view_get_canvas_content(view) == nullptr);
+    REQUIRE(sdlgui_last_error()[0] == '\0');
+
+    sdlgui_element_t canvas = sdlgui_world_view_create_canvas_content(view);
+    REQUIRE(canvas != nullptr);
+    REQUIRE(std::string(sdlgui_element_get_type(canvas)) == "Canvas2D");
+    REQUIRE(sdlgui_world_view_get_canvas_content(view) == canvas);
+    REQUIRE(sdlgui_world_view_create_canvas_content(view) == canvas);
+
+    sdlgui_rect_t rect{};
+    sdlgui_element_get_rect(canvas, &rect);
+    REQUIRE(rect.x == 0);
+    REQUIRE(rect.y == 0);
+    REQUIRE(rect.w == 200);
+    REQUIRE(rect.h == 150);
+
+    sdlgui_view_transform_t viewVt{};
+    sdlgui_view_transform_t canvasVt{};
+    sdlgui_world_view_get_view_transform(view, &viewVt);
+    sdlgui_canvas2d_get_view_transform(canvas, &canvasVt);
+    REQUIRE(canvasVt.scale == Catch::Approx(viewVt.scale));
+    REQUIRE(canvasVt.offset_x == Catch::Approx(viewVt.offset_x));
+    REQUIRE(canvasVt.offset_y == Catch::Approx(viewVt.offset_y));
+    REQUIRE(canvasVt.scale == Catch::Approx(2.0f));
+    REQUIRE(canvasVt.offset_x == Catch::Approx(-200.0f));
+    REQUIRE(canvasVt.offset_y == Catch::Approx(-200.0f));
+
+    /* Camera/zoom changes synchronize the owned canvas transform. */
+    sdlgui_world_view_set_camera(view, 150, 80);
+    sdlgui_world_view_set_zoom(view, 1.5f);
+    sdlgui_world_view_get_view_transform(view, &viewVt);
+    sdlgui_canvas2d_get_view_transform(canvas, &canvasVt);
+    REQUIRE(canvasVt.scale == Catch::Approx(viewVt.scale));
+    REQUIRE(canvasVt.offset_x == Catch::Approx(viewVt.offset_x));
+    REQUIRE(canvasVt.offset_y == Catch::Approx(viewVt.offset_y));
+
+    /* Wrong type and null handles record errors and return NULL. */
+    sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 20, 20);
+    REQUIRE(panel != nullptr);
+    REQUIRE(sdlgui_world_view_create_canvas_content(panel) == nullptr);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+    REQUIRE(sdlgui_world_view_get_canvas_content(panel) == nullptr);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+    REQUIRE(sdlgui_world_view_create_canvas_content(nullptr) == nullptr);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    REQUIRE(sdlgui_world_view_get_canvas_content(nullptr) == nullptr);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+
+    sdlgui_cleanup(gui);
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Canvas2D view transform set/get/clear", "[c_api][canvas2d]") {
+    sdlgui_t gui = sdlgui_create("Canvas2DVt", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    sdlgui_element_t canvas = sdlgui_canvas2d_create(gui, nullptr, 10, 10, 200, 150);
+    REQUIRE(canvas != nullptr);
+
+    sdlgui_view_transform_t vt{};
+    sdlgui_canvas2d_get_view_transform(canvas, &vt);
+    REQUIRE(vt.scale == Catch::Approx(1.0f));
+    REQUIRE(vt.offset_x == Catch::Approx(0.0f));
+    REQUIRE(vt.offset_y == Catch::Approx(0.0f));
+
+    sdlgui_canvas2d_set_view_transform(canvas, 2.5f, -37.5f, -62.5f);
+    REQUIRE(sdlgui_last_error()[0] == '\0');
+    sdlgui_canvas2d_get_view_transform(canvas, &vt);
+    REQUIRE(vt.scale == Catch::Approx(2.5f));
+    REQUIRE(vt.offset_x == Catch::Approx(-37.5f));
+    REQUIRE(vt.offset_y == Catch::Approx(-62.5f));
+
+    sdlgui_canvas2d_clear_view_transform(canvas);
+    REQUIRE(sdlgui_last_error()[0] == '\0');
+    sdlgui_canvas2d_get_view_transform(canvas, &vt);
+    REQUIRE(vt.scale == Catch::Approx(1.0f));
+    REQUIRE(vt.offset_x == Catch::Approx(0.0f));
+    REQUIRE(vt.offset_y == Catch::Approx(0.0f));
+
+    /* Invalid handles: no-op, error, safe output defaults. */
+    sdlgui_canvas2d_set_view_transform(nullptr, 2.0f, 1.0f, 1.0f);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    sdlgui_canvas2d_clear_view_transform(nullptr);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    vt.scale = 9.0f;
+    sdlgui_canvas2d_get_view_transform(nullptr, &vt);
+    REQUIRE(vt.scale == Catch::Approx(1.0f));
+    REQUIRE(vt.offset_x == Catch::Approx(0.0f));
+    REQUIRE(vt.offset_y == Catch::Approx(0.0f));
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+
+    sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 20, 20);
+    REQUIRE(panel != nullptr);
+    sdlgui_canvas2d_set_view_transform(panel, 2.0f, 1.0f, 1.0f);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+    sdlgui_canvas2d_clear_view_transform(panel);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+    sdlgui_canvas2d_get_view_transform(panel, &vt);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+
+    /* NULL out pointer is a no-op and does not overwrite anything. */
+    sdlgui_canvas2d_get_view_transform(canvas, nullptr);
+
+    sdlgui_destroy(gui);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   ModalDialog hardening: roles, modality queries, perform_click, scrim
+   ═══════════════════════════════════════════════════════════════════ */
+
+namespace {
+
+void collect_c_api_buttons(sdlgui_element_t root, std::vector<sdlgui_element_t>& out) {
+    const size_t count = sdlgui_element_get_child_count(root);
+    for (size_t i = 0; i < count; ++i) {
+        sdlgui_element_t child = sdlgui_element_get_child(root, i);
+        if (!child) continue;
+        const char* type = sdlgui_element_get_type(child);
+        if (type && std::strcmp(type, "Button") == 0) {
+            out.push_back(child);
+        }
+        collect_c_api_buttons(child, out);
+    }
+}
+
+SDL_Event c_api_key_down(SDL_Keycode key) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = key;
+    event.key.repeat = 0;
+    return event;
+}
+
+} // namespace
+
+TEST_CASE("C API - Dialog button roles and Enter/Esc activation", "[c_api][modal][role]") {
+    sdlgui_t gui = sdlgui_create("Roles", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    SECTION("set/get roundtrip and unknown role maps to NONE") {
+        sdlgui_element_t btn = sdlgui_button_create(gui, nullptr, 10, 10, 100, 40, "B");
+        REQUIRE(btn != nullptr);
+        REQUIRE(sdlgui_element_get_dialog_button_role(btn) == SDLGUI_DIALOG_BUTTON_ROLE_NONE);
+
+        sdlgui_element_set_dialog_button_role(btn, SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT);
+        REQUIRE(sdlgui_element_get_dialog_button_role(btn) == SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT);
+        sdlgui_element_set_dialog_button_role(btn, SDLGUI_DIALOG_BUTTON_ROLE_CANCEL);
+        REQUIRE(sdlgui_element_get_dialog_button_role(btn) == SDLGUI_DIALOG_BUTTON_ROLE_CANCEL);
+        sdlgui_element_set_dialog_button_role(btn, SDLGUI_DIALOG_BUTTON_ROLE_NONE);
+        REQUIRE(sdlgui_element_get_dialog_button_role(btn) == SDLGUI_DIALOG_BUTTON_ROLE_NONE);
+        REQUIRE(sdlgui_last_error()[0] == '\0');
+
+        REQUIRE(sdlgui_element_get_dialog_button_role(nullptr) == SDLGUI_DIALOG_BUTTON_ROLE_NONE);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        sdlgui_element_set_dialog_button_role(nullptr, SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        REQUIRE(sdlgui_element_is_modal(nullptr) == 0);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    }
+
+    SECTION("DialogBox confirm wires yes=Default and no=Cancel") {
+        sdlgui_element_t dlg = sdlgui_dialog_box_create_confirm(
+            gui, "Sure?", "Yes", "No", nullptr, nullptr, 0, 0);
+        REQUIRE(dlg != nullptr);
+        std::vector<sdlgui_element_t> buttons;
+        collect_c_api_buttons(dlg, buttons);
+        REQUIRE(buttons.size() == 2u);
+        REQUIRE(sdlgui_element_get_dialog_button_role(buttons[0]) == SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT);
+        REQUIRE(sdlgui_element_get_dialog_button_role(buttons[1]) == SDLGUI_DIALOG_BUTTON_ROLE_CANCEL);
+    }
+
+    SECTION("FormDialog Enter activates Default role and Esc activates Cancel role") {
+        sdlgui_element_t form = sdlgui_form_create(gui, "Form", 100, 100, 320, 220);
+        REQUIRE(form != nullptr);
+        sdlgui_element_t ok = sdlgui_form_add_button(form, 1, "OK", 10, 170, 80, 28);
+        sdlgui_element_t cancel = sdlgui_form_add_button(form, 2, "Cancel", 100, 170, 80, 28);
+        sdlgui_element_t extra = sdlgui_form_add_button(form, 3, "Extra", 190, 170, 80, 28);
+        REQUIRE(ok != nullptr);
+        REQUIRE(cancel != nullptr);
+        REQUIRE(extra != nullptr);
+        REQUIRE(sdlgui_element_get_dialog_button_role(ok) == SDLGUI_DIALOG_BUTTON_ROLE_NONE);
+        REQUIRE(sdlgui_element_get_dialog_button_role(cancel) == SDLGUI_DIALOG_BUTTON_ROLE_NONE);
+
+        sdlgui_element_set_dialog_button_role(ok, SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT);
+        sdlgui_element_set_dialog_button_role(cancel, SDLGUI_DIALOG_BUTTON_ROLE_CANCEL);
+        REQUIRE(sdlgui_element_get_dialog_button_role(ok) == SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT);
+        REQUIRE(sdlgui_element_get_dialog_button_role(cancel) == SDLGUI_DIALOG_BUTTON_ROLE_CANCEL);
+
+        struct CommandLog {
+            int calls;
+            int last;
+        } log{0, -1};
+        sdlgui_form_set_on_command(form,
+            [](sdlgui_element_t /*f*/, int id, void* userdata) {
+                auto* l = static_cast<CommandLog*>(userdata);
+                ++l->calls;
+                l->last = id;
+            }, &log);
+
+        REQUIRE(sdlgui_element_request_focus(form) == 1);
+
+        SDL_Event enter = c_api_key_down(SDLK_RETURN);
+        sdlgui_process_event(gui, &enter);
+        REQUIRE(log.calls == 1);
+        REQUIRE(log.last == 1);
+
+        SDL_Event esc = c_api_key_down(SDLK_ESCAPE);
+        sdlgui_process_event(gui, &esc);
+        REQUIRE(log.calls == 2);
+        REQUIRE(log.last == 2);
+
+        /* Reassigning the Default role retargets Enter. */
+        sdlgui_element_set_dialog_button_role(ok, SDLGUI_DIALOG_BUTTON_ROLE_NONE);
+        sdlgui_element_set_dialog_button_role(extra, SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT);
+        sdlgui_process_event(gui, &enter);
+        REQUIRE(log.calls == 3);
+        REQUIRE(log.last == 3);
+        REQUIRE(sdlgui_element_is_modal(form) == 1);
+    }
+
+    SECTION("DialogBox confirm Enter fires default and Esc cancels") {
+        struct ConfirmLog {
+            int calls;
+            int last;
+        } log{0, -2};
+        sdlgui_element_t dlg = sdlgui_dialog_box_create_confirm(
+            gui, "Sure?", "Yes", "No",
+            [](sdlgui_element_t /*e*/, int confirmed, void* userdata) {
+                auto* l = static_cast<ConfirmLog*>(userdata);
+                ++l->calls;
+                l->last = confirmed;
+            }, &log, 0, 0);
+        REQUIRE(dlg != nullptr);
+        REQUIRE(sdlgui_element_request_focus(dlg) == 1);
+
+        SDL_Event enter = c_api_key_down(SDLK_RETURN);
+        sdlgui_process_event(gui, &enter);
+        REQUIRE(log.calls == 1);
+        REQUIRE(log.last == 1);
+        REQUIRE(sdlgui_element_is_modal(dlg) == 0);
+        REQUIRE(sdlgui_get_active_modal(gui) == nullptr);
+
+        ConfirmLog cancelLog{0, -2};
+        sdlgui_element_t dlg2 = sdlgui_dialog_box_create_confirm(
+            gui, "Sure?", "Yes", "No",
+            [](sdlgui_element_t /*e*/, int confirmed, void* userdata) {
+                auto* l = static_cast<ConfirmLog*>(userdata);
+                ++l->calls;
+                l->last = confirmed;
+            }, &cancelLog, 0, 0);
+        REQUIRE(dlg2 != nullptr);
+        REQUIRE(sdlgui_element_request_focus(dlg2) == 1);
+
+        SDL_Event esc = c_api_key_down(SDLK_ESCAPE);
+        sdlgui_process_event(gui, &esc);
+        REQUIRE(cancelLog.calls == 1);
+        REQUIRE(cancelLog.last == 0);
+        REQUIRE(sdlgui_element_is_modal(dlg2) == 0);
+    }
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Modality queries", "[c_api][modal]") {
+    sdlgui_t gui = sdlgui_create("Modality", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    SECTION("no modal initially; bad gui handle reports error") {
+        REQUIRE(sdlgui_get_active_modal(gui) == nullptr);
+        REQUIRE(sdlgui_last_error()[0] == '\0');
+        REQUIRE(sdlgui_get_active_modal(nullptr) == nullptr);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+
+        sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 10, 10, 100, 100);
+        REQUIRE(panel != nullptr);
+        REQUIRE(sdlgui_element_is_modal(panel) == 0);
+        REQUIRE(sdlgui_get_active_modal(gui) == nullptr);
+        REQUIRE(sdlgui_last_error()[0] == '\0');
+    }
+
+    SECTION("DialogBox is modal and active until hidden or closed") {
+        sdlgui_element_t dlg = sdlgui_dialog_box_create_alert(
+            gui, "Hi", "OK", nullptr, nullptr, 0, 0);
+        REQUIRE(dlg != nullptr);
+        REQUIRE(sdlgui_element_is_modal(dlg) == 1);
+        REQUIRE(sdlgui_get_active_modal(gui) == dlg);
+
+        sdlgui_element_set_visible(dlg, 0);
+        REQUIRE(sdlgui_element_is_modal(dlg) == 0);
+        REQUIRE(sdlgui_get_active_modal(gui) == nullptr);
+
+        sdlgui_element_set_visible(dlg, 1);
+        REQUIRE(sdlgui_element_is_modal(dlg) == 1);
+        REQUIRE(sdlgui_get_active_modal(gui) == dlg);
+
+        sdlgui_dialog_close(dlg);
+        REQUIRE(sdlgui_element_is_modal(dlg) == 0);
+        REQUIRE(sdlgui_get_active_modal(gui) == nullptr);
+    }
+
+    SECTION("ListDialog is modal; newer modal is topmost") {
+        sdlgui_list_dialog_item_t items[1] = {{"a", "Alpha", 1, 1}};
+        sdlgui_element_t list = sdlgui_list_dialog_create(
+            gui, "Pick", "", items, 1, 0, 0);
+        REQUIRE(list != nullptr);
+        REQUIRE(sdlgui_element_is_modal(list) == 1);
+        REQUIRE(sdlgui_get_active_modal(gui) == list);
+
+        sdlgui_element_t alert = sdlgui_dialog_box_create_alert(
+            gui, "Hi", "OK", nullptr, nullptr, 0, 0);
+        REQUIRE(alert != nullptr);
+        REQUIRE(sdlgui_element_is_modal(alert) == 1);
+        REQUIRE(sdlgui_get_active_modal(gui) == alert);
+
+        sdlgui_dialog_close(alert);
+        REQUIRE(sdlgui_get_active_modal(gui) == list);
+        sdlgui_dialog_close(list);
+        REQUIRE(sdlgui_get_active_modal(gui) == nullptr);
+    }
+
+    SECTION("non-modal panel and context menu overlay are not modals") {
+        sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 10, 10, 100, 100);
+        REQUIRE(panel != nullptr);
+        REQUIRE(sdlgui_element_is_modal(panel) == 0);
+        REQUIRE(sdlgui_get_active_modal(gui) == nullptr);
+
+        sdlgui_element_t cm = sdlgui_context_menu_create(gui);
+        REQUIRE(cm != nullptr);
+        sdlgui_context_menu_add_item(cm, "Item", [](void*) {}, nullptr);
+        sdlgui_context_menu_show_at(cm, 100, 100);
+        REQUIRE(sdlgui_context_menu_is_visible(cm) == 1);
+        REQUIRE(sdlgui_element_is_modal(cm) == 0);
+        REQUIRE(sdlgui_get_active_modal(gui) == nullptr);
+        sdlgui_context_menu_hide(cm);
+    }
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Button perform_click eligibility", "[c_api][modal][button]") {
+    sdlgui_t gui = sdlgui_create("PerformClick", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    int clicks = 0;
+    sdlgui_element_t btn = sdlgui_button_create(gui, nullptr, 10, 10, 100, 40, "Go");
+    REQUIRE(btn != nullptr);
+    sdlgui_button_set_on_click(btn,
+        [](sdlgui_element_t /*e*/, void* userdata) {
+            ++*static_cast<int*>(userdata);
+        }, &clicks);
+
+    REQUIRE(sdlgui_button_perform_click(btn) == 1);
+    REQUIRE(clicks == 1);
+    REQUIRE(sdlgui_button_perform_click(btn) == 1);
+    REQUIRE(clicks == 2);
+    REQUIRE(sdlgui_last_error()[0] == '\0');
+
+    sdlgui_element_set_enabled(btn, 0);
+    REQUIRE(sdlgui_button_perform_click(btn) == 0);
+    REQUIRE(clicks == 2);
+    sdlgui_element_set_enabled(btn, 1);
+
+    sdlgui_element_set_visible(btn, 0);
+    REQUIRE(sdlgui_button_perform_click(btn) == 0);
+    REQUIRE(clicks == 2);
+    sdlgui_element_set_visible(btn, 1);
+
+    /* Hidden or disabled ancestor blocks activation. */
+    sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 200, 100);
+    REQUIRE(panel != nullptr);
+    int childClicks = 0;
+    sdlgui_element_t child = sdlgui_button_create(gui, panel, 10, 10, 100, 40, "Child");
+    REQUIRE(child != nullptr);
+    sdlgui_button_set_on_click(child,
+        [](sdlgui_element_t /*e*/, void* userdata) {
+            ++*static_cast<int*>(userdata);
+        }, &childClicks);
+    REQUIRE(sdlgui_button_perform_click(child) == 1);
+    REQUIRE(childClicks == 1);
+
+    sdlgui_element_set_visible(panel, 0);
+    REQUIRE(sdlgui_button_perform_click(child) == 0);
+    REQUIRE(childClicks == 1);
+    sdlgui_element_set_visible(panel, 1);
+
+    sdlgui_element_set_enabled(panel, 0);
+    REQUIRE(sdlgui_button_perform_click(child) == 0);
+    REQUIRE(childClicks == 1);
+    sdlgui_element_set_enabled(panel, 1);
+    REQUIRE(sdlgui_button_perform_click(child) == 1);
+    REQUIRE(childClicks == 2);
+
+    /* Bad handles: null and wrong widget type. */
+    REQUIRE(sdlgui_button_perform_click(nullptr) == 0);
+    REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+    REQUIRE(sdlgui_button_perform_click(panel) == 0);
+    REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Dialog scrim settings and bad handles", "[c_api][modal][scrim]") {
+    sdlgui_t gui = sdlgui_create("Scrim", 800, 600, 0);
+    REQUIRE(gui != nullptr);
+
+    SECTION("DialogBox defaults, toggles and color roundtrip") {
+        sdlgui_element_t dlg = sdlgui_dialog_box_create_alert(
+            gui, "Hi", "OK", nullptr, nullptr, 0, 0);
+        REQUIRE(dlg != nullptr);
+        REQUIRE(sdlgui_dialog_is_scrim_enabled(dlg) == 0);
+        SDL_Color color = sdlgui_dialog_get_scrim_color(dlg);
+        REQUIRE(color.r == 0);
+        REQUIRE(color.g == 0);
+        REQUIRE(color.b == 0);
+        REQUIRE(color.a == 128);
+        REQUIRE(sdlgui_last_error()[0] == '\0');
+
+        sdlgui_dialog_set_scrim_enabled(dlg, 1);
+        REQUIRE(sdlgui_dialog_is_scrim_enabled(dlg) == 1);
+        sdlgui_dialog_set_scrim_enabled(dlg, 0);
+        REQUIRE(sdlgui_dialog_is_scrim_enabled(dlg) == 0);
+
+        SDL_Color custom{12, 34, 56, 78};
+        sdlgui_dialog_set_scrim_color(dlg, custom);
+        color = sdlgui_dialog_get_scrim_color(dlg);
+        REQUIRE(color.r == 12);
+        REQUIRE(color.g == 34);
+        REQUIRE(color.b == 56);
+        REQUIRE(color.a == 78);
+    }
+
+    SECTION("works on any ModalDialog-derived handle (ListDialog)") {
+        sdlgui_list_dialog_item_t items[1] = {{"a", "Alpha", 1, 1}};
+        sdlgui_element_t dlg = sdlgui_list_dialog_create(
+            gui, "Pick", "", items, 1, 0, 0);
+        REQUIRE(dlg != nullptr);
+        REQUIRE(sdlgui_dialog_is_scrim_enabled(dlg) == 0);
+        sdlgui_dialog_set_scrim_enabled(dlg, 1);
+        REQUIRE(sdlgui_dialog_is_scrim_enabled(dlg) == 1);
+        SDL_Color custom{1, 2, 3, 4};
+        sdlgui_dialog_set_scrim_color(dlg, custom);
+        SDL_Color got = sdlgui_dialog_get_scrim_color(dlg);
+        REQUIRE(got.r == 1);
+        REQUIRE(got.g == 2);
+        REQUIRE(got.b == 3);
+        REQUIRE(got.a == 4);
+    }
+
+    SECTION("bad handles report errors and safe defaults") {
+        SDL_Color custom{9, 9, 9, 9};
+        sdlgui_dialog_set_scrim_enabled(nullptr, 1);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        REQUIRE(sdlgui_dialog_is_scrim_enabled(nullptr) == 0);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        sdlgui_dialog_set_scrim_color(nullptr, custom);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+        SDL_Color got = sdlgui_dialog_get_scrim_color(nullptr);
+        REQUIRE(got.r == 0);
+        REQUIRE(got.g == 0);
+        REQUIRE(got.b == 0);
+        REQUIRE(got.a == 128);
+        REQUIRE(std::string(sdlgui_last_error()).find("null") != std::string::npos);
+
+        sdlgui_element_t panel = sdlgui_panel_create(gui, nullptr, 0, 0, 20, 20);
+        REQUIRE(panel != nullptr);
+        sdlgui_dialog_set_scrim_enabled(panel, 1);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+        REQUIRE(sdlgui_dialog_is_scrim_enabled(panel) == 0);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+        sdlgui_dialog_set_scrim_color(panel, custom);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+        got = sdlgui_dialog_get_scrim_color(panel);
+        REQUIRE(got.r == 0);
+        REQUIRE(got.g == 0);
+        REQUIRE(got.b == 0);
+        REQUIRE(got.a == 128);
+        REQUIRE(std::string(sdlgui_last_error()).find("type mismatch") != std::string::npos);
+    }
+
+    sdlgui_destroy(gui);
+}
+
+TEST_CASE("C API - Header is C11 syntax clean", "[c_api][c11]") {
+#if defined(_WIN32)
+    SKIP("C11 compiler check is POSIX-only in this suite");
+#else
+    std::string includeDir;
+    const char* includeCandidates[] = {
+        "src", "../src", "../../src", "vendor/sdl_gui/src",
+    };
+    for (const char* candidate : includeCandidates) {
+        const std::string probe = std::string(candidate) + "/sdl_gui.h";
+        FILE* probeFile = std::fopen(probe.c_str(), "r");
+        if (probeFile) {
+            std::fclose(probeFile);
+            includeDir = candidate;
+            break;
+        }
+    }
+    REQUIRE_FALSE(includeDir.empty());
+
+    const std::string src = "/tmp/sdlgui_c11_check_" +
+        std::to_string(static_cast<long long>(getpid())) + ".c";
+    FILE* f = std::fopen(src.c_str(), "w");
+    REQUIRE(f != nullptr);
+    std::fputs(
+        "#include \"sdl_gui.h\"\n"
+        "static void check_api(sdlgui_t gui, sdlgui_element_t e) {\n"
+        "    sdlgui_dialog_button_role_t role = SDLGUI_DIALOG_BUTTON_ROLE_NONE;\n"
+        "    role = SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT;\n"
+        "    role = SDLGUI_DIALOG_BUTTON_ROLE_CANCEL;\n"
+        "    (void)role;\n"
+        "    sdlgui_element_set_dialog_button_role(e, SDLGUI_DIALOG_BUTTON_ROLE_DEFAULT);\n"
+        "    role = sdlgui_element_get_dialog_button_role(e);\n"
+        "    (void)role;\n"
+        "    (void)sdlgui_element_is_modal(e);\n"
+        "    (void)sdlgui_get_active_modal(gui);\n"
+        "    (void)sdlgui_button_perform_click(e);\n"
+        "    sdlgui_dialog_set_scrim_enabled(e, 1);\n"
+        "    (void)sdlgui_dialog_is_scrim_enabled(e);\n"
+        "    SDL_Color color = {0, 0, 0, 128};\n"
+        "    sdlgui_dialog_set_scrim_color(e, color);\n"
+        "    color = sdlgui_dialog_get_scrim_color(e);\n"
+        "    (void)color;\n"
+        "    (void)gui;\n"
+        "}\n"
+        "int main(void) { return 0; }\n",
+        f);
+    REQUIRE(std::fclose(f) == 0);
+
+    const std::string cmd =
+        "cflags=$(PKG_CONFIG_PATH=/usr/local/lib/pkgconfig "
+        "pkg-config sdl3 sdl3-image sdl3-ttf --cflags 2>/dev/null); "
+        "for cc in clang-24 clang gcc cc; do "
+        "if command -v \"$cc\" >/dev/null 2>&1; then "
+        "$cc -std=c11 -pedantic-errors -fsyntax-only -I\"" + includeDir +
+        "\" $cflags \"" + src + "\"; "
+        "exit $?; "
+        "fi; done; exit 127";
+    const int status = std::system(cmd.c_str());
+    std::remove(src.c_str());
+    if (status != 0) {
+        if ((status >> 8) == 127) {
+            SKIP("No C compiler found for the C11 header syntax check");
+        }
+        FAIL("C11 header syntax check failed (exit " << (status >> 8) << ")");
+    }
+#endif
 }
